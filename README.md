@@ -335,13 +335,15 @@ Interactive Plotly-powered visual analytics for deeper investigation.
 
 ---
 
-## 🎥 Demo Video
+## 🎬 Workflow
 
-A short walkthrough of FeynML v2.0 covering the investigation workflow, dashboard, AI report generation, audience translation, visual explorer, and chat assistant.
+Watch the full FeynML walkthrough:
 
+[![FeynML Workflow](https://img.youtube.com/vi/0jthubG-RxY/maxresdefault.jpg)](https://youtu.be/0jthubG-RxY)
 
+> Click the thumbnail to watch the FeynML walkthrough on YouTube.
 
-https://github.com/user-attachments/assets/1a252869-4c94-4026-84aa-33e58971384d
+---
 
 
 
