@@ -286,6 +286,16 @@ Widespread distributional drift detected across 4 features, indicating significa
 4. Monitor model performance post-retraining
 
 ---
+## 🎬 Workflow
+
+Watch the full FeynML walkthrough:
+
+[![FeynML Workflow](https://img.youtube.com/vi/0jthubG-RxY/maxresdefault.jpg)](https://youtu.be/0jthubG-RxY)
+
+> Click the thumbnail to watch the FeynML walkthrough on YouTube.
+
+---
+
 
 ## 🎨 Screenshots
 
@@ -335,15 +345,6 @@ Interactive Plotly-powered visual analytics for deeper investigation.
 
 ---
 
-## 🎬 Workflow
-
-Watch the full FeynML walkthrough:
-
-[![FeynML Workflow](https://img.youtube.com/vi/0jthubG-RxY/maxresdefault.jpg)](https://youtu.be/0jthubG-RxY)
-
-> Click the thumbnail to watch the FeynML walkthrough on YouTube.
-
----
 
 
 
