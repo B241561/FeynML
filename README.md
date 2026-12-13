@@ -309,6 +309,93 @@ Widespread distributional drift detected across 4 features, indicating significa
 
 ---
 
+## 🖥️ Windows Portable Edition
+
+FeynML is available as a portable Windows desktop application that requires no Python installation or setup.
+
+### Quick Start
+
+1. Download `FeynML_Portable.zip`
+2. Extract the ZIP file
+3. Open `FeynML_Portable/`
+4. Double-click `FeynML.exe`
+5. FeynML will launch in a desktop window
+
+### Requirements
+
+- Windows 10 or later
+- No Python installation required
+- No pip or virtualenv required
+- No command line needed
+
+### User Data Location
+
+All user data is stored in:
+```
+%LOCALAPPDATA%\FeynML\
+├── database/      (SQLite database)
+├── uploads/       (Uploaded datasets)
+├── reports/       (Generated reports)
+├── logs/          (Application logs)
+├── temp/          (Temporary files)
+└── config/        (Configuration files)
+```
+
+### Features
+
+The portable edition includes all FeynML features:
+- ML Failure Investigation Engine
+- Drift Detection (Feature, Prediction, Temporal)
+- Model Calibration Analysis
+- Data Integrity Analysis (Leakage, Missing Data, Label Noise)
+- Root Cause Analysis
+- Model Registry and Versioning
+- Production Monitoring
+- Professional Reporting (PDF, JSON, CSV)
+
+### External AI (Optional)
+
+FeynML includes optional AI-powered investigation features via GROQ:
+- **Without API Key**: FeynML operates in full local mode with all core functionality
+- **With API Key**: Enhanced AI-powered root cause analysis and investigation summaries
+- Core functionality does not require internet connection
+- Set `GROQ_API_KEY` environment variable if you want AI features
+
+### Privacy
+
+- All data is stored locally on your machine
+- No data is sent to external servers (except optional AI features)
+- Database and uploads are in `%LOCALAPPDATA%\FeynML\`
+- No telemetry or tracking
+
+### Building from Source
+
+To build the portable edition from source:
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Run tests
+python -m pytest tests/ -q --ignore=tests/test_explainability_engine.py
+
+# Build portable application
+build.bat
+```
+
+The build will produce:
+- `dist/FeynML_Portable/` - Portable directory
+- `dist/FeynML_Portable.zip` - Distribution archive
+
+### Troubleshooting
+
+- If the application fails to start, check `%LOCALAPPDATA%\FeynML\logs\app.log`
+- Ensure Windows Defender is not blocking the executable
+- Run as administrator if you encounter permission issues
+- Verify port 5000-5050 is available (the app selects an available port automatically)
+
+---
+
 ## 🤝 Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
