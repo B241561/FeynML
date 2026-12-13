@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Monitoring run{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <h2>{{ model.model_name }}: <span class="badge bg-{{ {'HEALTHY':'success','WARNING':'warning','CRITICAL':'danger'}[result.health_status] }}">{{ result.health_status }}</span></h2>
+  <p class="text-muted">Reference {{ run.reference_info.name }} ({{ result.rows.reference }} rows) vs current {{ run.current_info.name }} ({{ result.rows.current }} rows). Saved as run {{ run.run_id[:8] }}.</p>
+  {% for a in result.alerts %}<div class="alert alert-{{ 'danger' if a.severity in ('HIGH','CRITICAL') else 'warning' }} py-2">{{ a.severity }} · {{ a.message }}</div>{% else %}<div class="alert alert-success">No thresholds crossed.</div>{% endfor %}
+  {% if result.performance %}<p>Accuracy: reference {{ result.performance.reference }}, current {{ result.performance.current }} (drop {{ result.performance.drop }}).</p>{% endif %}
+  <table class="table table-sm"><thead><tr><th>Feature</th><th>PSI</th><th>Missing (ref → cur)</th></tr></thead><tbody>
+    {% for f in result.features %}<tr><td>{{ f.feature }}</td><td>{{ f.psi if f.psi is not none else 'n/a' }}</td><td>{{ f.missing_reference }} → {{ f.missing_current }}</td></tr>{% endfor %}
+  </tbody></table>
+  <a href="{{ url_for('ops.registry_page') }}" class="btn btn-outline-secondary">Back to registry</a>
+</div>
+{% endblock %}

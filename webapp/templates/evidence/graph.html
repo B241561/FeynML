@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Evidence Graph{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <h2><i class="bi bi-diagram-3"></i> Evidence Graph</h2>
+  <p class="text-muted">Connects dataset findings, code findings and features <strong>only where they name the same
+    feature or file</strong>. A link is a shared name, not proof of cause.</p>
+  {% if reports is not none %}
+  <form method="post" action="{{ url_for('evidence.build') }}" enctype="multipart/form-data" class="card card-body">
+    <div class="mb-3"><label class="form-label">Saved investigation</label>
+      <select name="report_id" class="form-select"><option value="">(none)</option>
+        {% for a in reports %}<option value="{{ a.report_id }}">{{ a.dataset_name }} — {{ a.created_at.strftime('%Y-%m-%d %H:%M') }}</option>{% endfor %}
+      </select>
+      {% if not reports %}<div class="form-text">No saved investigations yet. Run one from Upload first.</div>{% endif %}</div>
+    <div class="mb-3"><label class="form-label">Project code zip (optional)</label>
+      <input type="file" name="project_zip" accept=".zip" class="form-control" />
+      <div class="form-text">Analysed with static rules only and deleted immediately.</div></div>
+    <div class="form-check mb-3">
+      <input class="form-check-input" type="checkbox" name="llm_consent" id="llm_consent" {{ '' if llm_available else 'disabled' }} />
+      <label class="form-check-label" for="llm_consent">Write the summary with AI (Groq). Only the evidence list is sent; the answer is checked and replaced by a template if it cites or states anything not in the evidence.</label>
+    </div>
+    <button class="btn btn-indigo" type="submit">Build graph</button>
+  </form>
+  {% endif %}
+
+  {% if result %}
+  {% for e in result.code_errors %}<div class="alert alert-warning">{{ e }}</div>{% endfor %}
+  <div class="d-flex justify-content-between align-items-center mt-2">
+    <h4 class="mb-0">Summary <span class="badge bg-{{ 'info' if result.summary.source == 'llm' else 'secondary' }}">{{ 'AI, checked' if result.summary.source == 'llm' else 'template' }}</span></h4>
+    <button type="button" class="btn btn-outline-secondary btn-sm" id="export-md">Export Markdown</button>
+  </div>
+  {% if result.summary.rejected_reason %}<div class="alert alert-light border small">AI summary not used: {{ result.summary.rejected_reason }}</div>{% endif %}
+  <pre class="bg-light p-3" style="white-space:pre-wrap">{{ result.summary.summary }}</pre>
+
+  {% for m in result.matches %}
+  <div class="alert alert-info"><strong>Seen before:</strong> {{ m.entry.title }} (similarity {{ m.score }}): {{ m.reasons|join('; ') }}.
+    {% if m.entry.resolution %}<div class="small mt-1"><strong>What fixed it:</strong> {{ m.entry.resolution }}</div>{% endif %}</div>
+  {% endfor %}
+  <div id="evidence-graph" style="height:520px"></div>
+  <h5 class="mt-4">Evidence items</h5>
+  <ol>{% for i in result.summary['items'] %}<li><span class="badge bg-secondary">{{ i.severity }}</span> {{ i.label }}
+    {% if i.linked %}<span class="text-muted small">→ {{ i.linked|join(', ') }}</span>{% endif %}</li>{% endfor %}</ol>
+  <h5>Links ({{ result.graph.edges|length }})</h5>
+  <ul class="small" id="edge-list">{% for e in result.graph.edges %}<li><code>{{ e.source }}</code> <em>{{ e.relation }}</em> <code>{{ e.target }}</code>: {{ e.evidence }}</li>{% endfor %}</ul>
+  <script id="evidence-data" type="application/json">{{ result.plot|tojson }}</script>
+  <script id="evidence-md" type="application/json">{{ result.summary.markdown|tojson }}</script>
+  <script>
+  (function () {
+    document.getElementById('export-md').addEventListener('click', function () {
+      const blob = new Blob([JSON.parse(document.getElementById('evidence-md').textContent)], {type: 'text/markdown'});
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'feynml-evidence.md'; a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    });
+    if (typeof Plotly === 'undefined') { document.getElementById('evidence-graph').style.display = 'none'; return; }
+    const d = JSON.parse(document.getElementById('evidence-data').textContent);
+    const edgeTraces = d.edges.map(e => ({x: e.x, y: e.y, mode: 'lines', hoverinfo: 'skip',
+      line: {width: 1, color: '#cbd5e1'}, type: 'scatter', showlegend: false}));
+    const kinds = [...new Set(d.nodes.map(n => n.kind))];
+    const nodeTraces = kinds.map(k => {
+      const ns = d.nodes.filter(n => n.kind === k);
+      return {x: ns.map(n => n.x), y: ns.map(n => n.y), text: ns.map(n => n.label + ' (' + n.severity + ')'),
+        mode: 'markers', type: 'scatter', name: k.replace('_', ' '), hoverinfo: 'text',
+        marker: {size: ns.map(n => n.kind === 'feature' ? 12 : 16), color: ns[0].color}};
+    });
+    Plotly.newPlot('evidence-graph', edgeTraces.concat(nodeTraces), {
+      margin: {t: 10, l: 10, r: 10, b: 10}, xaxis: {visible: false}, yaxis: {visible: false},
+      paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', legend: {orientation: 'h'}},
+      {displayModeBar: false, responsive: true});
+  })();
+  </script>
+  {% if result.signals %}
+  <form method="post" action="{{ url_for('evidence.memory_remember') }}" class="card card-body mt-4">
+    <h6>Remember this failure</h6>
+    <input type="hidden" name="signals" value="{{ result.signals|tojson|forceescape }}" />
+    <input name="title" class="form-control mb-2" placeholder="Short title, e.g. 'Loan model: leaked collections flag'" required />
+    <textarea name="resolution" class="form-control mb-2" rows="2" placeholder="What fixed it (you can add this later)"></textarea>
+    <div class="small text-muted mb-2">Stored only for your account: {{ result.signals|join(', ') }}</div>
+    <button class="btn btn-sm btn-outline-primary" type="submit">Save to Failure Memory</button>
+  </form>
+  {% endif %}
+  <a class="btn btn-link" href="{{ url_for('evidence.index') }}">Build another</a>
+  <a class="btn btn-link" href="{{ url_for('evidence.memory_page') }}">Failure Memory</a>
+  {% endif %}
+</div>
+{% endblock %}

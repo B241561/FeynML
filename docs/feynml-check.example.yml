@@ -1,0 +1,26 @@
+# Example GitHub Actions workflow for feynml-check.
+# Copy to .github/workflows/feynml-check.yml in YOUR ML project (not in FeynML
+# itself). It fails the job on HIGH or CRITICAL findings and uploads SARIF so
+# findings appear in the repository's Security > Code scanning tab.
+name: feynml-check
+on: [pull_request, push]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Get FeynML (pin a release tag)
+        run: git clone --depth 1 --branch v2.0.0 https://github.com/B241561/FeynML.git /tmp/feynml
+      - name: Run feynml-check
+        run: python /tmp/feynml/scripts/feynml-check . --format sarif --output feynml.sarif --fail-on HIGH
+      - name: Upload SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: feynml.sarif

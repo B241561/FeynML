@@ -9,6 +9,9 @@ import sys
 import os
 import unittest
 
+import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
+
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _ENG = os.path.join(_ROOT, "engine", "modules")
 _P3 = os.path.join(_ROOT, "scratch", "phase3")
@@ -115,6 +118,27 @@ class TestExplainabilityGate(unittest.TestCase):
         }
         with self.assertRaises(ExplainabilityGateError):
             engine.assert_gate(result, min_spearman=0.6)
+
+
+class TestRunDispatch(unittest.TestCase):
+    """run() serves two call styles; each must reach its own implementation."""
+
+    def test_instance_style(self):
+        engine = ExplainabilityEngine(method="shap", verbose=False)
+        r = engine.run(lambda x: float(x[0]), [1.0, 2.0],
+                       [[0.0, 0.0], [1.0, 1.0]], ["x0", "x1"])
+        self.assertEqual(r["module"], "ExplainabilityEngine")
+        self.assertIn("shap_values", r["findings"])
+
+    @unittest.skipUnless(ee_mod.SHAP_AVAILABLE, "shap not installed")
+    def test_model_style(self):
+        X = pd.DataFrame({"x0": [0, 1, 0, 1] * 5, "x1": [1, 1, 0, 0] * 5})
+        model = RandomForestClassifier(n_estimators=5, random_state=0)
+        model.fit(X, X["x0"])
+        r = ExplainabilityEngine().run(model, X, list(X.columns))
+        self.assertEqual(r["status"], "COMPLETED")
+        self.assertEqual(r["findings"]["top_feature"], "x0")
+        self.assertEqual(r["findings"]["samples_used"], 20)
 
 
 if __name__ == "__main__":

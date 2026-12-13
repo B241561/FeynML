@@ -295,8 +295,8 @@ class TemporalAnalysisEngine(BaseModule):
             metric_values = [1.0 / (m.get("mae", 1.0) + 1e-6) for m in period_metrics]
         
         # Simple trend detection
-        first_half = metric_values[:len(metric_metrics)//2]
-        second_half = metric_values[len(metric_metrics)//2:]
+        first_half = metric_values[:len(metric_values)//2]
+        second_half = metric_values[len(metric_values)//2:]
         
         first_avg = np.mean(first_half)
         second_avg = np.mean(second_half)

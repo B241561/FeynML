@@ -233,7 +233,8 @@ class MonitoringService:
     def get_monitoring_history(self, 
                               model_id: Optional[int] = None,
                               version_id: Optional[int] = None,
-                              limit: int = 50) -> List[Dict[str, Any]]:
+                              limit: int = 50,
+                   model_ids: Optional[List[int]] = None) -> List[Dict[str, Any]]:
         """
         Retrieve monitoring run history.
         
@@ -251,6 +252,9 @@ class MonitoringService:
             return []
         
         query = self.db_session.query(MonitoringRun)
+        
+        if model_ids is not None:
+            query = query.filter(MonitoringRun.model_id.in_(model_ids))
         
         if model_id:
             query = query.filter_by(model_id=model_id)

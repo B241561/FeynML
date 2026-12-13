@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Compare predictions{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <h2>Compare two prediction columns</h2>
+  <p class="text-muted">Same rows, two models. The verdict uses a 95% bootstrap interval for the difference; if it
+    includes zero the answer is <em>no clear difference</em>.</p>
+  {% include 'components/no_datasets.html' %}
+  <form method="post" class="card card-body mb-4 row g-2 flex-row">
+    <div class="col-md-3"><label class="small">Dataset</label><select name="dataset_id" class="form-select">{% for d in datasets %}<option value="{{ d.id }}" {{ 'selected' if form.dataset_id == d.id|string }}>{{ d.original_name }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><label class="small">Target</label><input name="target" class="form-control" value="{{ form.target or '' }}" required /></div>
+    <div class="col-md-2"><label class="small">Prediction A</label><input name="pred_a" class="form-control" value="{{ form.pred_a or '' }}" required /></div>
+    <div class="col-md-2"><label class="small">Prediction B</label><input name="pred_b" class="form-control" value="{{ form.pred_b or '' }}" required /></div>
+    <div class="col-md-2"><label class="small">Segments (comma)</label><input name="segments" class="form-control" value="{{ form.segments or '' }}" /></div>
+    <div class="col-md-1"><label class="small">Task</label><select name="task" class="form-select"><option>classification</option><option {{ 'selected' if form.task == 'regression' }}>regression</option></select></div>
+    <div class="col-12"><button class="btn btn-indigo" type="submit">Compare</button></div>
+  </form>
+  {% if result %}{% set o = result.overall %}
+  <div class="alert alert-{{ 'secondary' if o.verdict == 'no clear difference' else 'success' }}"><strong>{{ o.verdict }}</strong>:
+    {{ o.metric }} A={{ o.a }}, B={{ o.b }} (B−A {{ o.difference_b_minus_a }}, 95% CI {{ o.ci95[0] }} to {{ o.ci95[1] }}, n={{ o.n }}).</div>
+  {% if result.segments %}<table class="table table-sm"><thead><tr><th>Segment</th><th>n</th><th>A</th><th>B</th><th>95% CI</th><th>Verdict</th></tr></thead><tbody>
+    {% for s in result.segments %}<tr><td>{{ s.column }} = {{ s.value }}</td><td>{{ s.n }}</td><td>{{ s.a if s.a is defined else '' }}</td><td>{{ s.b if s.b is defined else '' }}</td>
+      <td>{% if s.ci95 is defined %}{{ s.ci95[0] }} to {{ s.ci95[1] }}{% endif %}</td><td>{{ s.verdict }}</td></tr>{% endfor %}
+  </tbody></table>{% endif %}
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,432 +1,202 @@
-# FeynML: ML Failure Investigation Engine
+# FeynML: ML Failure Investigation
 
-![Python](https://img.shields.io/badge/python-3.8+-blue.svg)
-![Flask](https://img.shields.io/badge/flask-2.0+-green.svg)
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![Status](https://img.shields.io/badge/status-production--ready-success.svg)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)
+![Flask](https://img.shields.io/badge/flask-3-green.svg)
+![Version](https://img.shields.io/badge/version-2.0.0-informational.svg)
 
-**Understanding Why Models Fail**
+FeynML explains **why** a machine-learning model fails. It checks the data
+(drift, leakage, fairness, calibration, label noise, missing values, weak
+slices), the code (static rules for common ML bugs) and connects the two, with
+every claim tied to evidence you can inspect.
 
-FeynML is a production-grade ML observability and diagnostic platform that automates the investigation of model failures. It provides a comprehensive multi-phase audit of datasets and models, covering calibration, fairness, distribution drift, and root-cause data integrity issues with professional-grade reporting.
-
----
-
-## 🎯 Problem Statement
-
-Machine learning models in production inevitably degrade over time due to data drift, concept drift, and changing real-world conditions. Traditional monitoring tools alert you **that** something is wrong, but fail to explain **why**. FeynML bridges this gap by:
-
-- **Automating Root Cause Analysis**: Identifying the specific features and patterns causing model degradation
-- **Providing Actionable Insights**: Delivering synthesized narratives that explain issues in business context
-- **Supporting Multiple Stakeholders**: Translating technical findings for executives, doctors, loan officers, and other domain experts
-- **Ensuring Data Integrity**: Detecting leakage, missing data patterns, and label noise before they impact production
+It runs as a Flask web app (local or Render) and as a Windows desktop app.
+The desktop edition can also *run* your training script to check whether a fix
+actually changes the metric.
 
 ---
 
-## ✨ Key Features
+## What it does
 
-### 🔍 Automated Diagnostic Pipeline
-- **4-Phase Audit Architecture**: Diagnostics → Observability → Root Cause → Integrity
-- **Parallelized Analysis**: Executes multiple diagnostic engines simultaneously
-- **Intelligent Scoring**: Ranks issues by severity and confidence
+| Area | What you get | Where |
+|------|--------------|-------|
+| Dataset investigation | Drift (KS, PSI, domain classifier), target leakage, fairness (parity, disparate impact), calibration (ECE, Brier), label noise, missing-data mechanisms, slice finder, temporal trends, threshold simulation, root-cause ranking, audience-specific write-ups | Upload → Configure → Report |
+| Code Investigator | 7 static rules (R1–R7) over `.py` and `.ipynb` in a zip or pasted file; traceback → relevant files; optional AI review whose claims are verified against the code | `/codebase/` |
+| Proof | Generated pytest file per finding; desktop-only "verify a fix" that runs your script before/after a patch | `/codebase/` → Generate test, `/proof/verify` |
+| Evidence graph | Dataset findings + code findings linked only by exact feature/file names; checked summary; Failure Memory of past cases | `/evidence/` |
+| Monitoring | Model registry with stages, batch drift/quality/accuracy checks with alerts, scheduled checks, two-model prediction comparison | `/models/` |
+| CLI / CI | `feynml-check` with Markdown, JSON and SARIF output and CI exit codes | `scripts/feynml-check` |
+| Operations | Rotating redacted logs, `/diagnostics`, startup health check, desktop update check, Windows installer script | footer → diagnostics |
 
-### 📊 Feature Drift Detection
-- **Statistical Monitoring**: KS-tests and Population Stability Index (PSI)
-- **Domain Classifier Drift**: Detects distributional shifts using adversarial classifiers
-- **Automatic Identifier Exclusion**: Prevents ID columns from being treated as predictive features
+## How it fits together
 
-### 🎯 Model Calibration Audit
-- **Reliability Diagrams**: Visualizes probability calibration
-- **Expected Calibration Error (ECE)**: Quantifies calibration quality
-- **Brier Score**: Measures overall probability accuracy
-
-### 🔬 Data Integrity Analysis
-- **Leakage Detection**: Identifies features that leak target information
-- **Missing Data Analysis**: Classifies missingness patterns (MCAR/MAR/MNAR)
-- **Label Noise Detection**: Flags potential mislabeling in training data
-
-### 🎨 Professional Analytics Dashboard
-- **Interactive Visualizations**: Plotly-powered charts and graphs
-- **High-Density KPI Monitoring**: Real-time health status tracking
-- **Responsive Design**: Works across desktop and mobile devices
-
-### 📝 Multi-Format Export
-- **JSON Export**: Raw data for automated processing
-- **CSV Summary**: Spreadsheet-friendly format
-- **PDF Reports**: Professional print-ready documentation
-
-### 🌐 Audience-Specific Reporting
-- **ML Engineer**: Technical details with statistical evidence
-- **Executive**: Business impact and risk assessment
-- **Doctor**: Clinical implications and patient safety
-- **Loan Officer**: Credit risk and regulatory compliance
-- **Student**: Learning outcomes and academic performance
-
----
-
-## 🏗️ Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         Web Application Layer                    │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
-│  │   Dashboard  │  │   Reports    │  │    API       │          │
-│  └──────────────┘  └──────────────┘  └──────────────┘          │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      Orchestration Layer                         │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │              Analysis Runner (Parallel Execution)         │  │
-│  └──────────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                        Engine Modules                           │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐          │
-│  │   Drift  │ │Calibration│ │ Leakage  │ │ Fairness │          │
-│  │  Engine  │ │  Engine  │ │  Engine  │ │  Engine  │          │
-│  └──────────┘ └──────────┘ └──────────┘ └──────────┘          │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐          │
-│  │Root Cause│ │   Slice  │ │  Data    │ │ Explain  │          │
-│  │  Engine  │ │  Engine  │ │ Quality  │ │ability  │          │
-│  └──────────┘ └──────────┘ └──────────┘ └──────────┘          │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      Investigation Layer                         │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │              AI Investigator (Narrative Synthesis)          │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │              Audience Translator (Domain Adaptation)       │  │
-│  └──────────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+    subgraph Inputs
+        D[Dataset CSV/JSONL]
+        C[Project zip / pasted code]
+        T[Traceback or description]
+    end
+    subgraph Engines["engine/"]
+        M[modules/*_engine.py<br/>drift, leakage, fairness,<br/>calibration, label noise, ...]
+        RC[Root cause ranking]
+        CB[codebase/<br/>ingest → mapper → rules<br/>error_locator → investigator]
+        EV[evidence/<br/>graph builder + checked report]
+        MON[monitoring/<br/>registry, batch, compare, scheduler]
+        PR[proof/<br/>test generator<br/>runner + verifier*]
+    end
+    D --> M --> RC --> R[(Report JSON)]
+    C --> CB
+    T --> CB
+    CB -->|rule + verified AI findings| UI[Flask pages]
+    R --> EV
+    CB --> EV
+    EV --> MEM[(Failure Memory<br/>per-user JSON)]
+    R --> UI
+    D --> MON --> DB[(SQLite: runs, alerts)]
+    CB --> PR
+    G[Groq LLM, optional] -.redacted snippets / evidence list.-> CB
+    G -.-> EV
 ```
 
----
+`*` The runner and verifier exist only in the desktop edition; the web server
+never imports them (tested).
 
-## 📁 Repository Structure
+## Claims and evidence
+
+What this README claims, and how each claim is backed. "Tested" means an
+automated test in `tests/` checks it.
+
+| Claim | Evidence | Status |
+|-------|----------|--------|
+| Uploaded code is never executed or imported by the Code Investigator | AST only; zip-slip/bomb/symlink defences (`tests/test_codebase_ingest.py`); source not persisted (`tests/test_codebase_web.py::test_source_is_not_persisted`) | Tested |
+| AI review claims are checked against the code | File, line (±3) and quoted evidence must match, or the claim is hidden; fake files, wrong lines and prompt injection covered (`tests/test_codebase_investigator.py`) | Tested with a mocked LLM; **not tested against live Groq** |
+| Secrets are redacted before anything goes to the LLM | `tests/test_codebase_investigator.py::test_prompt_is_redacted_and_delimited`, `test_redact_patterns` | Tested (pattern-based: an unusual secret format can slip through) |
+| Rule accuracy | Hand-labelled benchmark, holdout written after the rules were frozen (`benchmark/`) | **Holdout precision 0.71, recall 0.63** on 8 bugs in 4 small projects. Dev split 1.00/1.00 (written with the rules, not a fair estimate) |
+| Generated tests fail on the bug and pass on the fix | `tests/test_proof_generator.py` on the benchmark buggy/fixed projects | Tested for R1–R7 |
+| Fix verification only runs after explicit confirmation | Single-use tokens bound to the exact command + patch, Origin check, env allowlist, timeout kills the process tree (`tests/test_proof_runner.py`, `tests/test_proof_web.py`) | Tested on Linux; **Windows process-tree kill (`taskkill /T`) not run** |
+| Evidence-graph links are exact name matches, never causal claims | `tests/test_evidence.py` | Tested |
+| AI summaries cannot invent numbers or citations | Citation and number checks with template fallback (`tests/test_evidence.py`) | Tested with a mocked LLM |
+| Users only see their own models, runs, datasets, reports, memory | `tests/test_ops.py::test_users_are_isolated`, `tests/test_web_security.py`, `tests/test_web_hardening.py`, `tests/test_evidence.py` | Tested |
+| Upgrading keeps existing data | `create_all` keeps old rows (`tests/test_ops.py::test_create_all_keeps_existing_rows`); new fields use existing JSON columns, see `docs/MIGRATIONS.md` | Tested |
+| Demo dataset problems are detected | `examples/README.md` table, `tests/test_demo_and_engine_fixes.py` | Tested; label noise is **over-flagged** (170 rows vs 28 planted) |
+| Desktop EXE and installer work | `FeynML.spec`, `build.bat`, `installer/FeynML.iss`; every health-check module is in the spec (`tests/test_packaging.py`) | **EXE and installer have not been built or run for v2.0.0** |
+| License | README previously said MIT | **No LICENSE file in the repository**: the owner needs to add one |
+
+## Demo: what a run finds
+
+`python examples/generate_demo.py` writes a synthetic loan dataset with
+planted problems (fixed seed, identical every run). Upload
+`examples/demo/loan_demo.csv` with target `defaulted`, prediction
+`prediction`, sensitive `group`, time `application_date`:
+
+| Planted | Result |
+|---------|--------|
+| Drift in income and credit score | Caught: `income` (PSI 3.56), `credit_score` (PSI 2.76), CRITICAL |
+| `collections_flag` recorded after the outcome | Caught: leakage score 0.94, ranked first root cause |
+| +0.30 score bias for group B | Caught: parity gap 0.21, MEDIUM |
+| 8% label flips (28 rows) | Partly: flags 170 rows; 68% of planted flips are among the 100 listed |
+| Calibration side-effect | Caught: ECE 0.13, HIGH |
+| No missing data | Correctly reports none |
+
+A two-minute walkthrough is in `DEMO_SCRIPT.md`.
+
+## Code Investigator rules
+
+| Rule | Finds | Known limit |
+|------|-------|-------------|
+| R1 | Preprocessing fitted before the train/test split | Follows data within one file only |
+| R2 | `fit` on test/validation data | Relies on names containing test/val |
+| R3 | Target column used as a feature | Target must be selected with a literal column name |
+| R4 | Serving code predicts without the training preprocessing | Cannot tell a loaded object is a Pipeline (false positive on the clean holdout) |
+| R5 | Split without `random_state`, or random split of time-sorted data | Only `train_test_split` |
+| R6 | Unpinned or missing requirements | Only `requirements*.txt` |
+| R7 | Model saved without its fitted preprocessing | Only objects saved in the same file as the fit |
+
+Suppress a finding on purpose with `# feynml: ignore[R5]` on the flagged line.
+
+## Quick start
+
+```bash
+git clone https://github.com/B241561/FeynML.git
+cd FeynML
+python -m venv venv && source venv/bin/activate      # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+python manage.py                                       # http://localhost:5000
+```
+
+Optional environment variables:
+
+| Variable | Purpose |
+|----------|---------|
+| `SECRET_KEY` | Flask session key. **Set it in any shared deployment.** |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Enables the chatbot, AI code review and AI evidence summaries (default model `openai/gpt-oss-120b`). Everything else works without it. |
+| `FEYNML_DEBUG=true` | Flask debug mode (off by default). |
+| `FEYNML_DESKTOP_MODE=true` | Desktop behaviour outside the EXE (model upload, fix verification, local scheduler). |
+| `FEYNML_CRON_TOKEN` | Enables `POST /models/cron/run-due` for scheduled checks on the web edition (16+ characters). |
+| `FEYNML_NO_UPDATE_CHECK=true` | Disables the desktop update check. |
+| `FEYNML_DATA_DIR` | Folder for scheduler jobs and Failure Memory (default `./data`, desktop `%LOCALAPPDATA%\FeynML`). |
+
+Run the tests and the benchmark:
+
+```bash
+python -m pytest -q
+python benchmark/run_benchmark.py
+python scripts/feynml-check benchmark/buggy_project      # exit code 1: findings
+```
+
+## Desktop edition (Windows)
+
+* **Portable:** unzip `FeynML_Portable.zip`, run `FeynML.exe`.
+* **Installer:** `build.bat installer` (needs Inno Setup 6) produces
+  `dist\FeynML-Setup-<version>.exe`: per-user, no admin rights.
+* Data lives in `%LOCALAPPDATA%\FeynML` (database, uploads, reports, logs,
+  Failure Memory, scheduler jobs) and is kept on uninstall or EXE replacement.
+* The EXE is **not code-signed**, so SmartScreen warns ("More info → Run anyway").
+  See `docs/SIGNING.md`.
+* Desktop-only: model upload (unpickling runs code, so only your own files),
+  fix verification, the background scheduler, and the daily update check
+  (GitHub releases API only; nothing about you is sent).
+
+Build from source: `pip install -r requirements-desktop.txt`, then `build.bat`
+(runs the tests first). Full steps: `RELEASE_CHECKLIST.md`.
+
+## Known limitations
+
+* Rule recall is modest (0.63 on the holdout) and drops for logic spread across helper functions and modules.
+* The label-noise engine over-flags on biased prediction columns.
+* The AI reviewer and AI summaries have only been tested with a mocked LLM in this release.
+* No CSRF tokens on forms. The code-execution endpoints check the request Origin instead.
+* The web edition on Render's free tier has an ephemeral disk: database, uploads, scheduler jobs and Failure Memory are lost on restart.
+* Rate limits (chatbot, code investigations, cron trigger) are kept in process memory and apply per server process.
+* The EXE and the installer were not built or tested on a clean Windows machine for this release.
+
+## Documentation
+
+| Document | For |
+|----------|-----|
+| `docs/USER_GUIDE.md` | Using every feature |
+| `examples/README.md`, `DEMO_SCRIPT.md` | The demo dataset and a scripted walkthrough |
+| `benchmark/README.md` | How rule accuracy was measured |
+| `docs/MIGRATIONS.md` | Database change policy |
+| `docs/SIGNING.md` | Code signing the Windows builds |
+| `docs/feynml-check.example.yml` | CI workflow for your own ML project |
+| `RELEASE_CHECKLIST.md`, `RELEASE_NOTES.md` | Shipping a release |
+
+## Repository layout
 
 ```text
-.
-├── engine/                      # Core ML Diagnostic Logic
-│   ├── modules/                 # Specialized Engines
-│   │   ├── drift_engine.py      # Distribution drift detection
-│   │   ├── calibration_engine.py # Model calibration analysis
-│   │   ├── leakage_engine.py    # Target leakage detection
-│   │   ├── root_cause_engine.py # Root cause identification
-│   │   ├── ai_investigator.py   # Narrative synthesis
-│   │   └── audience_translator.py # Domain-specific translation
-│   ├── base_module.py           # Abstract base for all engines
-│   └── investigation.py         # Investigation data structures
-├── webapp/                      # Flask Presentation Layer
-│   ├── static/                  # CSS, JavaScript, assets
-│   ├── templates/               # HTML templates
-│   │   ├── dashboard.html       # Main dashboard
-│   │   └── report.html          # Investigation reports
-│   ├── services/                # Orchestration layer
-│   │   └── analysis_runner.py   # Parallel analysis execution
-│   └── app.py                   # Application entry point
-├── tests/                       # Unit and integration tests
-├── scratch/                     # Pure statistical implementations
-├── requirements.txt             # Project dependencies
-└── README.md                    # This file
+engine/
+  modules/          dataset engines (drift, leakage, fairness, calibration, ...)
+  codebase/         ingest, mapper, rules, error_locator, investigator, pipeline, cli
+  proof/            test_generator, runner*, verifier*        (* desktop only)
+  evidence/         graph models, builder, checked report
+  monitoring/       registry stages, batch checks, comparison, scheduler
+  llm/              shared Groq client with timeout
+  memory.py, update_check.py, logging_setup.py, health.py, paths.py
+webapp/             Flask app, routes/, services/, templates/
+scratch/            statistical implementations loaded by the engines
+benchmark/          labelled projects + run_benchmark.py
+examples/           demo dataset generator
+installer/          Inno Setup script
+tests/              pytest suite
 ```
-
----
-
-## 🛠️ Tech Stack
-
-### Backend
-- **Python 3.8+**: Core language
-- **Flask 2.0+**: Web framework
-- **Pandas**: Data manipulation
-- **NumPy**: Numerical computing
-- **SciPy**: Statistical tests
-- **Scikit-learn**: Machine learning utilities
-
-### Frontend
-- **HTML5**: Markup
-- **Bootstrap 5**: CSS framework
-- **Plotly.js**: Interactive visualizations
-- **Custom CSS**: FeynML design system
-
-### Export & Reporting
-- **xhtml2pdf**: PDF generation
-- **JSON/CSV**: Data serialization
-
----
-
-## 🚀 Installation
-
-### Prerequisites
-- Python 3.8 or higher
-- pip package manager
-
-### Setup
-
-1. **Clone the repository**:
-```bash
-git clone https://github.com/yourusername/feynml-ml-engine.git
-cd feynml-ml-engine
-```
-
-2. **Create virtual environment** (recommended):
-```bash
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-```
-
-3. **Install dependencies**:
-```bash
-pip install -r requirements.txt
-```
-
-4. **Run the application**:
-```bash
-cd webapp
-python app.py
-```
-
-5. **Access the Dashboard**: Open `http://localhost:5000` in your browser
-
----
-
-## 📖 Usage
-
-### Basic Workflow
-
-1. **Upload Dataset**: Provide a CSV or Parquet file with your data
-2. **Map Attributes**: Define target variable, predictions, and sensitive attributes
-3. **Select Analysis**: Choose which diagnostic phases to run
-4. **Review Results**: Explore the interactive dashboard
-5. **Generate Report**: Export findings in your preferred format
-
-### Python API Usage
-
-```python
-from engine.modules.drift_engine import DriftEngine
-from engine.modules.root_cause_engine import AutoRootCauseEngine
-from engine.modules.ai_investigator import AIInvestigator
-
-# Initialize engines
-drift_engine = DriftEngine()
-root_cause_engine = AutoRootCauseEngine()
-ai_investigator = AIInvestigator()
-
-# Set reference data
-X_train = [[85.5, 10.2, 90], [90.0, 12.5, 95], ...]
-feature_names = ['Attendance', 'StudyTime', 'Grade']
-drift_engine.set_reference(X_train, feature_names)
-
-# Analyze production data
-X_prod = [[75.0, 9.0, 80], [70.0, 7.5, 78], ...]
-drift_result = drift_engine.run(X_prod)
-
-# Identify root causes
-root_cause_result = root_cause_engine.run(drift_report=drift_result)
-
-# Generate narrative investigation
-investigation = Investigation.from_dict(root_cause_result)
-ai_result = ai_investigator.analyze(investigation)
-
-print(f"Executive Summary: {ai_result['executive_summary']}")
-print(f"Investigation Findings: {ai_result['investigation_findings']}")
-```
-
----
-
-## 📊 Example Investigation Report
-
-### Executive Summary
-```
-Critical model degradation detected. Primary cause: distributional drift affecting prediction reliability. Immediate retraining recommended. Confidence: 90%.
-```
-
-### Investigation Findings
-```
-Widespread distributional drift detected across 4 features, indicating significant changes in the underlying data distribution that may require comprehensive model retraining. The presence of 4 high-severity issue(s) indicates these problems require immediate attention to prevent further model degradation.
-```
-
-### Root Cause Analysis
-| Feature | Score | Severity | Evidence | Category |
-|---------|-------|----------|----------|----------|
-| Attendance | 100 | CRITICAL | PSI=0.826, KS=0.356 | feature_drift |
-| StudyTime | 75 | HIGH | PSI=0.481, KS=0.290 | feature_drift |
-| Grade | 75 | HIGH | PSI=0.355, KS=0.234 | feature_drift |
-| MidtermScore | 75 | HIGH | PSI=0.369, KS=0.238 | feature_drift |
-
-### Audit Log
-```
-[Feature Excluded] StudentID (Identifier Column)
-```
-
-### Recommended Actions
-1. Collect recent samples from affected segments before retraining
-2. Investigate upstream data pipeline for distributional changes
-3. Consider targeted data collection for drifted features
-4. Monitor model performance post-retraining
-
----
-
-## 🎨 Screenshots
-
-*(Note: Screenshots would be added here showing the dashboard interface, analysis results, and report generation)*
-
-### Dashboard View
-![Dashboard](screenshots/dashboard.png)
-
-### Drift Analysis
-![Drift Analysis](screenshots/drift_analysis.png)
-
-### Investigation Report
-![Investigation Report](screenshots/investigation_report.png)
-
----
-
-## 🔮 Future Roadmap
-
-### Short Term
-- [ ] Real-time streaming data support
-- [ ] Alerting and notification system
-- [ ] Model comparison and A/B testing
-- [ ] Enhanced mobile experience
-
-### Medium Term
-- [ ] Multi-model orchestration
-- [ ] Automated retraining pipelines
-- [ ] Integration with MLOps platforms
-- [ ] Advanced explainability techniques
-
-### Long Term
-- [ ] Federated learning support
-- [ ] AutoML integration
-- [ ] Cloud-native deployment
-- [ ] Enterprise SSO and RBAC
-
----
-
-## 🖥️ Windows Portable Edition
-
-FeynML is available as a portable Windows desktop application that requires no Python installation or setup.
-
-### Quick Start
-
-1. Download `FeynML_Portable.zip`
-2. Extract the ZIP file
-3. Open `FeynML_Portable/`
-4. Double-click `FeynML.exe`
-5. FeynML will launch in a desktop window
-
-### Requirements
-
-- Windows 10 or later
-- No Python installation required
-- No pip or virtualenv required
-- No command line needed
-
-### User Data Location
-
-All user data is stored in:
-```
-%LOCALAPPDATA%\FeynML\
-├── database/      (SQLite database)
-├── uploads/       (Uploaded datasets)
-├── reports/       (Generated reports)
-├── logs/          (Application logs)
-├── temp/          (Temporary files)
-└── config/        (Configuration files)
-```
-
-### Features
-
-The portable edition includes all FeynML features:
-- ML Failure Investigation Engine
-- Drift Detection (Feature, Prediction, Temporal)
-- Model Calibration Analysis
-- Data Integrity Analysis (Leakage, Missing Data, Label Noise)
-- Root Cause Analysis
-- Model Registry and Versioning
-- Production Monitoring
-- Professional Reporting (PDF, JSON, CSV)
-
-### External AI (Optional)
-
-FeynML includes optional AI-powered investigation features via GROQ:
-- **Without API Key**: FeynML operates in full local mode with all core functionality
-- **With API Key**: Enhanced AI-powered root cause analysis and investigation summaries
-- Core functionality does not require internet connection
-- Set `GROQ_API_KEY` environment variable if you want AI features
-
-### Privacy
-
-- All data is stored locally on your machine
-- No data is sent to external servers (except optional AI features)
-- Database and uploads are in `%LOCALAPPDATA%\FeynML\`
-- No telemetry or tracking
-
-### Building from Source
-
-To build the portable edition from source:
-
-```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Run tests
-python -m pytest tests/ -q --ignore=tests/test_explainability_engine.py
-
-# Build portable application
-build.bat
-```
-
-The build will produce:
-- `dist/FeynML_Portable/` - Portable directory
-- `dist/FeynML_Portable.zip` - Distribution archive
-
-### Troubleshooting
-
-- If the application fails to start, check `%LOCALAPPDATA%\FeynML\logs\app.log`
-- Ensure Windows Defender is not blocking the executable
-- Run as administrator if you encounter permission issues
-- Verify port 5000-5050 is available (the app selects an available port automatically)
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
----
-
-## 👤 Author
-
-Developed as a high-fidelity ML Observability solution for data-driven teams.
-
----
-
-## 🙏 Acknowledgments
-
-- Statistical methods inspired by industry best practices in ML monitoring
-- Visualization powered by Plotly.js
-- Web framework built on Flask
-
----
-
-*Built with ❤️ for production ML systems*
-# force redeploy Tue Jun 23 12:06:51 IST 2026

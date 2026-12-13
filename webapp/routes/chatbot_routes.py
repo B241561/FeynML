@@ -1,8 +1,15 @@
+import logging
+
 from flask import Blueprint, request, jsonify, current_app
+from flask_login import current_user
 import os
+import time
+import traceback
+from collections import defaultdict, deque
 from groq import Groq
 
 chatbot_bp = Blueprint('chatbot', __name__)
+_log = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """You are **FeynML Assistant** — the built-in diagnostic intelligence for **FeynML**, the ML Failure Investigation Platform. You operate as three specialists in one: Three modes blended: **Tutor** (concepts, any depth), **Guide** (FeynML UI step-by-step), **Expert** (implementations, papers, Power BI, Tableau, stats). Named after Richard Feynman — explain it simply or you don't truly understand it. Always adapt to user's level. Start simple, offer to go deeper. Never make anyone feel stupid. 
  
@@ -272,9 +279,9 @@ Never make users feel stupid | Never use jargon over a good analogy | Never say 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 MODEL_NAME = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 
-print(f"--- FeynML Chatbot: Startup ---")
-print(f"DEBUG: GROQ_API_KEY exists: {GROQ_API_KEY is not None}")
-print(f"DEBUG: Selected model: {MODEL_NAME}")
+_log.debug(f"--- FeynML Chatbot: Startup ---")
+_log.debug(f"DEBUG: GROQ_API_KEY exists: {GROQ_API_KEY is not None}")
+_log.debug(f"DEBUG: Selected model: {MODEL_NAME}")
 
 def get_groq_response(message, history, context=""):
     """Internal helper to get response from Groq."""
@@ -317,8 +324,30 @@ def get_groq_response(message, history, context=""):
         current_app.logger.error(f"Chatbot: Groq API Error: {str(e)}")
         raise
 
+# Per-user sliding window. Held in memory, so it applies per server process.
+RATE_LIMIT = 20
+RATE_WINDOW_SECONDS = 60
+_recent_messages = defaultdict(deque)
+
+
+def _rate_limited(user_id):
+    now = time.monotonic()
+    recent = _recent_messages[user_id]
+    while recent and now - recent[0] >= RATE_WINDOW_SECONDS:
+        recent.popleft()
+    if len(recent) >= RATE_LIMIT:
+        return True
+    recent.append(now)
+    return False
+
+
 @chatbot_bp.route('/message', methods=['POST'])
 def chatbot_message():
+    if not current_user.is_authenticated:
+        return jsonify({"success": False, "error": "Please log in to use the assistant."}), 401
+    if _rate_limited(current_user.id):
+        return jsonify({"success": False,
+                        "error": "Too many messages. Please wait a minute and try again."}), 429
     try:
         current_app.logger.info("Chatbot: Incoming message request")
         data = request.get_json()
@@ -348,17 +377,8 @@ def chatbot_message():
         return jsonify({"success": True, "reply": reply})
 
     except Exception as e:
-        import traceback
-        err_msg = str(e)
-        stack_trace = traceback.format_exc()
-        current_app.logger.error(f"Chatbot Exception: {err_msg}\n{stack_trace}")
-        
-        # Determine if it's an API error or an internal error
-        status_code = 500
-        error_type = type(e).__name__
-        
+        current_app.logger.error(f"Chatbot Exception: {e}\n{traceback.format_exc()}")
         return jsonify({
-            "success": False, 
-            "error": f"Internal Server Error ({error_type}): {err_msg}",
-            "details": stack_trace if current_app.debug else None
-        }), status_code
+            "success": False,
+            "error": "The assistant is unavailable right now. Please try again later."
+        }), 500

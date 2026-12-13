@@ -187,6 +187,10 @@ class FairnessEngine:
                     di_ratio = float(di_ratio) if di_ratio is not None else None
                 except Exception:
                     di_ratio = None
+                # A ratio above 1 is bias against the other group: 1.5 is as
+                # unfair as 1/1.5. Fold it into (0, 1] before banding.
+                if di_ratio is not None and di_ratio > 1.0:
+                    di_ratio = 1.0 / di_ratio
 
                 # Determine impacted groups
                 groups = ax_res.get('group_names') or list((ax_res.get('per_group_rates') or {}).keys())

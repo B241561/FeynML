@@ -1,0 +1,5 @@
+{% if not datasets %}
+<div class="alert mb-3" role="status" style="background: var(--fy-bg-raised); border: 1px solid var(--fy-steel); color: var(--fy-text);">
+  You have no datasets yet. <a href="{{ url_for('index') }}">Upload a CSV</a> first, or try the demo file from <code>examples/</code>.
+</div>
+{% endif %}

@@ -6,13 +6,44 @@ API endpoints for production monitoring functionality.
 """
 
 from flask import Blueprint, request, jsonify
+from flask_login import current_user
 from webapp.extensions import db
 from webapp.models import MonitoredModel, ModelVersion, MonitoringConfig, MonitoringRun, Alert
 from webapp.services.monitoring_service import MonitoringService
 from webapp.services.alert_engine import AlertEngine
+import logging
 import uuid
 
+_log = logging.getLogger(__name__)
+
 monitoring_bp = Blueprint('monitoring', __name__)
+
+
+# ============================================================================
+# Access control: every route needs a login and only sees the caller's data.
+# ============================================================================
+
+@monitoring_bp.before_request
+def _require_login():
+    if not current_user.is_authenticated:
+        return jsonify({"error": "Authentication required"}), 401
+
+
+def _owner_key():
+    return f"user:{current_user.id}"
+
+
+def _owned_models():
+    return MonitoredModel.query.filter_by(owner=_owner_key())
+
+
+def _owned_model_ids():
+    return [m.id for m in _owned_models().all()]
+
+
+def _owned_alert(alert_id):
+    return Alert.query.filter(Alert.alert_id == alert_id,
+                              Alert.model_id.in_(_owned_model_ids())).first()
 
 
 # ============================================================================
@@ -58,8 +89,8 @@ def create_model():
             model_name=data['model_name'],
             description=data.get('description'),
             task_type=data['task_type'],
-            owner=data.get('owner'),
-            metadata=data.get('metadata')
+            owner=_owner_key(),
+            model_metadata=data.get('metadata')
         )
         
         db.session.add(model)
@@ -74,8 +105,9 @@ def create_model():
             "created_at": model.created_at.isoformat() if model.created_at else None
         }), 201
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 @monitoring_bp.route('/api/models', methods=['GET'])
@@ -89,7 +121,7 @@ def list_models():
     try:
         task_type = request.args.get('task_type')
         
-        query = MonitoredModel.query
+        query = _owned_models()
         
         if task_type:
             query = query.filter_by(task_type=task_type)
@@ -109,8 +141,9 @@ def list_models():
             for model in models
         ]), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 @monitoring_bp.route('/api/models/<model_id>', methods=['GET'])
@@ -119,7 +152,7 @@ def get_model(model_id):
     Get a specific monitored model by ID.
     """
     try:
-        model = MonitoredModel.query.filter_by(model_id=model_id).first()
+        model = _owned_models().filter_by(model_id=model_id).first()
         
         if not model:
             return jsonify({"error": "Model not found"}), 404
@@ -130,13 +163,14 @@ def get_model(model_id):
             "description": model.description,
             "task_type": model.task_type,
             "owner": model.owner,
-            "metadata": model.metadata,
+            "metadata": model.model_metadata,
             "created_at": model.created_at.isoformat() if model.created_at else None,
             "updated_at": model.updated_at.isoformat() if model.updated_at else None
         }), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 # ============================================================================
@@ -165,7 +199,7 @@ def create_version(model_id):
             return jsonify({"error": "version_name is required"}), 400
         
         # Check model exists
-        model = MonitoredModel.query.filter_by(model_id=model_id).first()
+        model = _owned_models().filter_by(model_id=model_id).first()
         if not model:
             return jsonify({"error": "Model not found"}), 404
         
@@ -200,8 +234,9 @@ def create_version(model_id):
             "created_at": version.created_at.isoformat() if version.created_at else None
         }), 201
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 @monitoring_bp.route('/api/models/<model_id>/versions', methods=['GET'])
@@ -210,7 +245,7 @@ def list_versions(model_id):
     List all versions for a model.
     """
     try:
-        model = MonitoredModel.query.filter_by(model_id=model_id).first()
+        model = _owned_models().filter_by(model_id=model_id).first()
         
         if not model:
             return jsonify({"error": "Model not found"}), 404
@@ -232,8 +267,9 @@ def list_versions(model_id):
             for v in versions
         ]), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 # ============================================================================
@@ -265,7 +301,7 @@ def create_monitoring_config():
             return jsonify({"error": "config_name is required"}), 400
         
         # Check model exists
-        model = MonitoredModel.query.filter_by(model_id=data['model_id']).first()
+        model = _owned_models().filter_by(model_id=data['model_id']).first()
         if not model:
             return jsonify({"error": "Model not found"}), 404
         
@@ -302,8 +338,9 @@ def create_monitoring_config():
             "created_at": config.created_at.isoformat() if config.created_at else None
         }), 201
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 @monitoring_bp.route('/api/monitoring/config/<model_id>', methods=['GET'])
@@ -312,7 +349,7 @@ def get_monitoring_config(model_id):
     Get monitoring configuration for a model.
     """
     try:
-        model = MonitoredModel.query.filter_by(model_id=model_id).first()
+        model = _owned_models().filter_by(model_id=model_id).first()
         
         if not model:
             return jsonify({"error": "Model not found"}), 404
@@ -341,8 +378,9 @@ def get_monitoring_config(model_id):
             "created_at": config.created_at.isoformat() if config.created_at else None
         }), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 # ============================================================================
@@ -371,7 +409,7 @@ def create_monitoring_run():
             return jsonify({"error": "model_id is required"}), 400
         
         # Check model exists
-        model = MonitoredModel.query.filter_by(model_id=data['model_id']).first()
+        model = _owned_models().filter_by(model_id=data['model_id']).first()
         if not model:
             return jsonify({"error": "Model not found"}), 404
         
@@ -407,8 +445,9 @@ def create_monitoring_run():
             "version_name": data.get('version_name')
         }), 201
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 @monitoring_bp.route('/api/monitoring/runs', methods=['GET'])
@@ -429,28 +468,34 @@ def list_monitoring_runs():
         # Convert model_id to database ID if provided
         db_model_id = None
         if model_id:
-            model = MonitoredModel.query.filter_by(model_id=model_id).first()
-            if model:
-                db_model_id = model.id
+            model = _owned_models().filter_by(model_id=model_id).first()
+            if not model:
+                return jsonify([]), 200
+            db_model_id = model.id
         
         # Convert version_id to database ID if provided
         db_version_id = None
         if version_id:
-            version = ModelVersion.query.filter_by(version_id=version_id).first()
-            if version:
-                db_version_id = version.id
+            version = ModelVersion.query.filter(
+                ModelVersion.version_id == version_id,
+                ModelVersion.model_id.in_(_owned_model_ids())).first()
+            if not version:
+                return jsonify([]), 200
+            db_version_id = version.id
         
         service = MonitoringService(db.session)
         runs = service.get_monitoring_history(
             model_id=db_model_id,
             version_id=db_version_id,
-            limit=limit
+            limit=limit,
+            model_ids=_owned_model_ids()
         )
         
         return jsonify(runs), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 @monitoring_bp.route('/api/monitoring/runs/<run_id>', methods=['GET'])
@@ -462,13 +507,14 @@ def get_monitoring_run(run_id):
         service = MonitoringService(db.session)
         run = service.get_monitoring_run(run_id)
         
-        if not run:
+        if not run or run["model_id"] not in _owned_model_ids():
             return jsonify({"error": "Monitoring run not found"}), 404
         
         return jsonify(run), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 # ============================================================================
@@ -497,16 +543,20 @@ def list_alerts():
         # Convert model_id to database ID if provided
         db_model_id = None
         if model_id:
-            model = MonitoredModel.query.filter_by(model_id=model_id).first()
-            if model:
-                db_model_id = model.id
+            model = _owned_models().filter_by(model_id=model_id).first()
+            if not model:
+                return jsonify([]), 200
+            db_model_id = model.id
         
         # Convert version_id to database ID if provided
         db_version_id = None
         if version_id:
-            version = ModelVersion.query.filter_by(version_id=version_id).first()
-            if version:
-                db_version_id = version.id
+            version = ModelVersion.query.filter(
+                ModelVersion.version_id == version_id,
+                ModelVersion.model_id.in_(_owned_model_ids())).first()
+            if not version:
+                return jsonify([]), 200
+            db_version_id = version.id
         
         engine = AlertEngine(db.session)
         alerts = engine.get_alerts(
@@ -514,13 +564,15 @@ def list_alerts():
             version_id=db_version_id,
             status=status,
             severity=severity,
-            limit=limit
+            limit=limit,
+            model_ids=_owned_model_ids()
         )
         
         return jsonify(alerts), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 @monitoring_bp.route('/api/alerts/<alert_id>', methods=['GET'])
@@ -529,7 +581,7 @@ def get_alert(alert_id):
     Get a specific alert by ID.
     """
     try:
-        alert = Alert.query.filter_by(alert_id=alert_id).first()
+        alert = _owned_alert(alert_id)
         
         if not alert:
             return jsonify({"error": "Alert not found"}), 404
@@ -551,8 +603,9 @@ def get_alert(alert_id):
             "created_at": alert.created_at.isoformat() if alert.created_at else None
         }), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 @monitoring_bp.route('/api/alerts/<alert_id>/acknowledge', methods=['POST'])
@@ -561,6 +614,9 @@ def acknowledge_alert(alert_id):
     Acknowledge an alert.
     """
     try:
+        if not _owned_alert(alert_id):
+            return jsonify({"error": "Alert not found"}), 404
+        
         engine = AlertEngine(db.session)
         success = engine.acknowledge_alert(alert_id)
         
@@ -569,8 +625,9 @@ def acknowledge_alert(alert_id):
         
         return jsonify({"status": "acknowledged"}), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500
 
 
 @monitoring_bp.route('/api/alerts/<alert_id>/resolve', methods=['POST'])
@@ -579,6 +636,9 @@ def resolve_alert(alert_id):
     Resolve an alert.
     """
     try:
+        if not _owned_alert(alert_id):
+            return jsonify({"error": "Alert not found"}), 404
+        
         engine = AlertEngine(db.session)
         success = engine.resolve_alert(alert_id)
         
@@ -587,5 +647,6 @@ def resolve_alert(alert_id):
         
         return jsonify({"status": "resolved"}), 200
         
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _log.exception("Monitoring API error")
+        return jsonify({"error": "Internal error"}), 500

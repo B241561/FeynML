@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Failure Memory{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <h2><i class="bi bi-journal-bookmark"></i> Failure Memory</h2>
+  <p class="text-muted">Past failures you saved. Only <strong>confirmed</strong> entries are matched against new
+    investigations, and a match always lists the signals it shares. Stored privately for your account.</p>
+  {% for e in entries %}
+  <div class="card mb-3"><div class="card-body">
+    <div class="d-flex justify-content-between">
+      <h5 class="mb-1">{{ e.title }}</h5>
+      <span class="badge bg-{{ 'success' if e.confirmed else 'secondary' }} align-self-start">{{ 'confirmed' if e.confirmed else 'not confirmed' }}</span>
+    </div>
+    <div class="small text-muted mb-2">{{ e.signals|join(', ') }}</div>
+    <form method="post" action="{{ url_for('evidence.memory_confirm', entry_id=e.id) }}" class="mb-2">
+      <textarea name="resolution" class="form-control form-control-sm mb-1" rows="2" placeholder="What fixed it">{{ e.resolution }}</textarea>
+      <button class="btn btn-sm btn-outline-success" type="submit">{{ 'Update' if e.confirmed else 'Confirm (fix worked)' }}</button>
+    </form>
+    <form method="post" action="{{ url_for('evidence.memory_delete', entry_id=e.id) }}"><button class="btn btn-sm btn-link text-danger p-0" type="submit">Delete</button></form>
+  </div></div>
+  {% else %}
+  <div class="alert alert-light border">Nothing saved yet. Build an evidence graph and choose “Save to Failure Memory”.</div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -3,6 +3,7 @@
 {% block content %}
 <div class="container py-4">
   <h2>Causal Analysis</h2>
+  {% include 'components/no_datasets.html' %}
   <form method="post" action="{{ url_for('phase4.causal_run') }}">
     <div class="mb-3">
       <label class="form-label">Dataset</label>

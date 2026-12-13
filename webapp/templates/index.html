@@ -31,6 +31,7 @@
             <!-- ============================================================ -->
             <!-- NEW: Model Upload Card (.pkl / .joblib) — optional, secondary -->
             <!-- ============================================================ -->
+            {% if model_upload_enabled %}
             <div class="card p-5 shadow border-0 rounded-4 mt-4">
                 <form action="{{ url_for('upload_model') }}" method="post" enctype="multipart/form-data">
                     <div class="mb-4 text-center p-5 border-2 border-dashed rounded-4 bg-main border-color" id="model-drop-area">
@@ -50,6 +51,9 @@
                 </form>
             </div>
             <!-- ============================================================ -->
+            {% else %}
+            <div class="alert alert-secondary mt-4" id="model-upload-unavailable">Model upload is available in the Desktop Edition.</div>
+            {% endif %}
             <!-- END NEW: Model Upload Card                                   -->
             <!-- ============================================================ -->
             
@@ -110,6 +114,7 @@
         fileNameDisplay.textContent = `Selected: ${files[0].name}`;
     }
 
+    {% if model_upload_enabled %}
     // ============================================================
     // NEW: Same drag-drop behavior, wired to the model upload card
     // ============================================================
@@ -141,5 +146,6 @@
         modelFileInput.files = files;
         modelFileNameDisplay.textContent = `Selected: ${files[0].name}`;
     }, false);
+    {% endif %}
 </script>
 {% endblock %}

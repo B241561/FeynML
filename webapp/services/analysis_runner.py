@@ -7,6 +7,9 @@ import numpy as np
 import threading
 import time
 import traceback
+from engine.paths import get_reports_dir
+
+_log = logging.getLogger(__name__)
 import plotly
 import plotly.graph_objects as go
 import plotly.express as px
@@ -116,9 +119,8 @@ class AnalysisRunner:
         self.results = {}
         self.error = None
         self.report_path = None
-        self.report_folder = report_folder or os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'reports'
-        )
+        self.owner_id = None
+        self.report_folder = report_folder or get_reports_dir()
         self._start_time = None
 
     def log(self, message):
@@ -146,7 +148,7 @@ class AnalysisRunner:
 
         if error_holder["error"] is not None:
             if error_holder["traceback"]:
-                print(error_holder["traceback"])
+                _log.error('%s', error_holder["traceback"])
             self.log(f"ENGINE_FAILED: {engine_name} error: {str(error_holder['error'])}")
             return "error", {
                 "status": "FAILED",
@@ -193,11 +195,11 @@ class AnalysisRunner:
                 results = convert_numpy(self.results)
                 report_data = results
                 # DEBUG: log what keys are present before JSON write
-                print(f"[ReportWriter] Keys being written: {list(report_data.keys())}")
+                _log.debug(f"[ReportWriter] Keys being written: {list(report_data.keys())}")
                 ai_inv = report_data.get('ai_investigator', report_data.get('sections', {}).get('ai_investigator', {}))
-                print(f"[ReportWriter] ai_investigator.executive_summary = {repr(ai_inv.get('executive_summary', 'KEY MISSING'))[:120]}")
+                _log.debug(f"[ReportWriter] ai_investigator.executive_summary = {repr(ai_inv.get('executive_summary', 'KEY MISSING'))[:120]}")
                 aud = report_data.get('audience_reports', report_data.get('sections', {}).get('audience_reports', {}))
-                print(f"[ReportWriter] audience_reports keys = {list(aud.keys())}")
+                _log.debug(f"[ReportWriter] audience_reports keys = {list(aud.keys())}")
                 json.dump(report_data, f, indent=4)
 
             self.log(f"REPORT_SAVED: Results saved to {os.path.basename(self.report_path)}")
@@ -413,7 +415,7 @@ class AnalysisRunner:
             )
             charts['missing_data'] = to_json_standard(fig_md)
 
-    def run(self, filepath, config, model_path=None, feature_mapping=None):
+    def run(self, filepath, config, model_path=None, feature_mapping=None, owner_id=None):
         """
         Main entry point for analysis.
         """
@@ -423,6 +425,7 @@ class AnalysisRunner:
                 return
 
             self.status = "running"
+            self.owner_id = owner_id
             self._start_time = time.time()
             self.progress = 0
             self.logs = []
@@ -1281,10 +1284,10 @@ class AnalysisRunner:
                 from engine.modules.investigation import Investigation
                 # DEBUG: verify root_cause data coming in
                 root_cause_dict = self.results.get('root_cause', {})
-                print(f"[AIInvestigator DEBUG] root_causes count: "
-                      f"{len(root_cause_dict.get('root_causes', []))}", flush=True)
-                print(f"[AIInvestigator DEBUG] health_status: "
-                      f"{root_cause_dict.get('health_status', 'MISSING')}", flush=True)
+                _log.debug(f"[AIInvestigator DEBUG] root_causes count: "
+                      f"{len(root_cause_dict.get('root_causes', []))}")
+                _log.debug(f"[AIInvestigator DEBUG] health_status: "
+                      f"{root_cause_dict.get('health_status', 'MISSING')}")
 
                 ai_investigator = AIInvestigator(use_llm=False, verbose=False)
                 audience_key = getattr(self, 'audience', 'ml_engineer')
@@ -1317,7 +1320,7 @@ class AnalysisRunner:
                             'metadata': metadata
                         })
                 except Exception as inv_e:
-                    print(f"[AI Investigator ERROR] {type(inv_e).__name__}: {inv_e}")
+                    _log.error(f"[AI Investigator ERROR] {type(inv_e).__name__}: {inv_e}")
                     traceback.print_exc()
                     self.log(f"WARNING: Investigation conversion failed: {str(inv_e)}")
                     payload['ai_investigator'] = ai_investigator._generate_deterministic(
@@ -1384,10 +1387,10 @@ class AnalysisRunner:
 
                 # DEBUG: verify summary was generated
                 ml_report = ai_by_audience.get("ML Engineer", {})
-                print(f"[AIInvestigator DEBUG] ML Engineer executive_summary length: "
-                      f"{len(ml_report.get('executive_summary', ''))}", flush=True)
-                print(f"[AIInvestigator DEBUG] executive_summary preview: "
-                      f"{repr(ml_report.get('executive_summary', ''))[:200]}", flush=True)
+                _log.debug(f"[AIInvestigator DEBUG] ML Engineer executive_summary length: "
+                      f"{len(ml_report.get('executive_summary', ''))}")
+                _log.debug(f"[AIInvestigator DEBUG] executive_summary preview: "
+                      f"{repr(ml_report.get('executive_summary', ''))[:200]}")
 
                 return payload
 
@@ -1468,10 +1471,10 @@ class AnalysisRunner:
 
         except Exception as e:
             traceback.print_exc()
-            print("=" * 80)
-            print("ANALYSIS EXECUTION ERROR (Background Thread)")
-            print(repr(e))
-            print("=" * 80)
+            _log.debug("=" * 80)
+            _log.error("ANALYSIS EXECUTION ERROR (Background Thread)")
+            _log.error('%s', repr(e))
+            _log.debug("=" * 80)
             tb = traceback.format_exc()
             self.log(f"CRITICAL_ERROR: {str(e)}")
             self.log(f"TRACEBACK:\n{tb}")

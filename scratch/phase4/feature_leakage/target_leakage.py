@@ -130,6 +130,38 @@ def target_correlation_scan(X, y, feat_names=None):
     
     return correlations.to_dict()
 
+def _single_feature_scores(X, y, max_classes=20):
+    """Cross-validated AUC of a shallow tree per feature, mapped to 0-1.
+
+    Returns None for regression-like targets, where this check does not apply.
+    """
+    from sklearn.model_selection import StratifiedKFold, cross_val_predict
+    from sklearn.tree import DecisionTreeClassifier
+    from sklearn.metrics import roc_auc_score
+
+    y = np.asarray(y)
+    classes = np.unique(y)
+    if len(classes) < 2 or len(classes) > max_classes or len(y) < 20:
+        return None
+    X_arr = np.asarray(X.values if isinstance(X, pd.DataFrame) else X, dtype=float)
+    folds = StratifiedKFold(n_splits=min(5, int(np.min(np.bincount(np.searchsorted(classes, y))))),
+                            shuffle=True, random_state=42)
+    scores = []
+    for j in range(X_arr.shape[1]):
+        col = np.nan_to_num(X_arr[:, [j]])
+        try:
+            proba = cross_val_predict(DecisionTreeClassifier(max_depth=3, random_state=42),
+                                      col, y, cv=folds, method='predict_proba')
+            if len(classes) == 2:
+                auc = roc_auc_score(y, proba[:, 1])
+            else:
+                auc = roc_auc_score(y, proba, multi_class='ovr')
+        except Exception:
+            auc = 0.5
+        scores.append(float(max(0.0, (auc - 0.5) / 0.5)))
+    return scores
+
+
 def leakage_score(X, y, model, feat_names=None, n_repeats=5):
     """
     Compute per-feature leakage scores (0-1).
@@ -156,7 +188,12 @@ def leakage_score(X, y, model, feat_names=None, n_repeats=5):
             # If permutation importance fails, use correlation-based scores only
             importances = np.zeros(len(feat_names) if feat_names else X.shape[1])
     else:
-        # No model available, use correlation-based scores only
+        # No model: score each feature by how well it predicts the target ON ITS
+        # OWN. A near-perfect single feature is the classic leakage signature;
+        # normalising importances by the maximum would flag every top feature.
+        single = _single_feature_scores(X_data, y)
+        if single is not None:
+            return {feat: single[i] for i, feat in enumerate(mi)}
         importances = np.zeros(len(feat_names) if feat_names else X.shape[1])
 
     max_imp = float(np.max(importances)) if importances.size > 0 else 0.0

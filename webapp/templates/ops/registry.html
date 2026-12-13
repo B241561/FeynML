@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Model Registry{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="mb-0"><i class="bi bi-boxes"></i> Model Registry</h2>
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('ops.compare') }}">Compare two models' predictions</a>
+  </div>
+
+  <details class="card card-body mb-4" {{ 'open' if not rows }}>
+    <summary class="fw-bold">Register a model</summary>
+    <form method="post" action="{{ url_for('ops.register_model') }}" class="row g-2 mt-2">
+      <div class="col-md-3"><input name="model_id" class="form-control" placeholder="id, e.g. loan-default" required /></div>
+      <div class="col-md-3"><input name="model_name" class="form-control" placeholder="Display name" required /></div>
+      <div class="col-md-2"><select name="task_type" class="form-select"><option>classification</option><option>regression</option></select></div>
+      <div class="col-md-2"><input name="framework" class="form-control" placeholder="framework" /></div>
+      <div class="col-md-2"><button class="btn btn-indigo w-100" type="submit">Register</button></div>
+    </form>
+  </details>
+
+  {% if not rows %}<div class="alert alert-light border">No models registered yet.</div>{% endif %}
+  {% for row in rows %}{% set m = row.model %}
+  <div class="card mb-4"><div class="card-body">
+    <div class="d-flex justify-content-between">
+      <h4 class="mb-1">{{ m.model_name }} <small class="text-muted">{{ m.model_id }} · {{ m.task_type }}</small></h4>
+      {% if row.open_alerts %}<span class="badge bg-danger align-self-start">{{ row.open_alerts }} open alert(s)</span>{% endif %}
+    </div>
+    <table class="table table-sm mt-2"><thead><tr><th>Version</th><th>Stage</th><th>Created</th><th></th></tr></thead><tbody>
+      {% for v, stage in row.versions %}
+      <tr><td>{{ v.version_name }}</td>
+        <td><span class="badge bg-{{ {'production':'success','staging':'warning','archived':'secondary'}.get(stage, 'light text-dark') }}">{{ stage }}</span></td>
+        <td class="small">{{ v.created_at.strftime('%Y-%m-%d') }}</td>
+        <td><form method="post" action="{{ url_for('ops.set_stage', model_id=m.model_id, version_name=v.version_name) }}" class="d-flex gap-1">
+          <select name="stage" class="form-select form-select-sm">{% for s in stages %}<option {{ 'selected' if s == stage }}>{{ s }}</option>{% endfor %}</select>
+          <button class="btn btn-sm btn-outline-secondary" type="submit">Set</button></form></td></tr>
+      {% else %}<tr><td colspan="4" class="text-muted small">No versions yet.</td></tr>{% endfor %}
+    </tbody></table>
+    <form method="post" action="{{ url_for('ops.add_version', model_id=m.model_id) }}" class="d-flex gap-2 mb-3">
+      <input name="version_name" class="form-control form-control-sm" placeholder="new version, e.g. v2" style="max-width:200px" required />
+      <button class="btn btn-sm btn-outline-primary" type="submit">Add version</button></form>
+
+    <h6>Batch monitoring</h6>
+    {% if datasets|length < 2 %}<p class="small text-muted">Upload a reference and a current dataset to run monitoring.</p>
+    {% else %}
+    <form method="post" action="{{ url_for('ops.batch', model_id=m.model_id) }}" class="row g-2">
+      <div class="col-md-3"><label class="small">Reference</label><select name="reference_id" class="form-select form-select-sm">{% for d in datasets %}<option value="{{ d.id }}">{{ d.original_name }}</option>{% endfor %}</select></div>
+      <div class="col-md-3"><label class="small">Current</label><select name="current_id" class="form-select form-select-sm">{% for d in datasets %}<option value="{{ d.id }}" {{ 'selected' if loop.first }}>{{ d.original_name }}</option>{% endfor %}</select></div>
+      <div class="col-md-2"><label class="small">Target (optional)</label><input name="target" class="form-control form-control-sm" /></div>
+      <div class="col-md-2"><label class="small">Prediction (optional)</label><input name="pred" class="form-control form-control-sm" /></div>
+      <div class="col-md-2 d-flex align-items-end gap-1">
+        <button class="btn btn-sm btn-indigo" type="submit">Run now</button>
+        <select name="interval" class="form-select form-select-sm">{% for i in intervals %}<option>{{ i }}</option>{% endfor %}</select>
+        <button class="btn btn-sm btn-outline-secondary" type="submit" formaction="{{ url_for('ops.schedule', model_id=m.model_id) }}">Schedule</button>
+      </div>
+    </form>{% endif %}
+    {% if row.runs %}<ul class="small mt-2 mb-0">{% for r in row.runs %}<li>{{ r.created_at.strftime('%Y-%m-%d %H:%M') }} · {{ r.trigger_type }} · {{ r.health_status }}</li>{% endfor %}</ul>{% endif %}
+  </div></div>
+  {% endfor %}
+
+  {% if jobs %}
+  <h5>Scheduled checks</h5>
+  {% if not desktop_mode and not cron_enabled %}<div class="alert alert-warning small">On the web edition schedules only run when an external cron calls
+    <code>POST /models/cron/run-due</code> with the <code>FEYNML_CRON_TOKEN</code> header. That token is not configured, so these jobs will not run.</div>{% endif %}
+  <table class="table table-sm"><thead><tr><th>Model</th><th>Every</th><th>Last run</th><th>Status</th><th></th></tr></thead><tbody>
+    {% for j in jobs %}<tr><td>{{ j.model_id }}</td><td>{{ j.interval }}</td><td class="small">{{ j.last_run or '—' }}</td><td class="small">{{ j.last_status or '' }}</td>
+      <td><form method="post" action="{{ url_for('ops.delete_job', job_id=j.id) }}"><button class="btn btn-sm btn-link text-danger">Remove</button></form></td></tr>{% endfor %}
+  </tbody></table>
+  {% endif %}
+</div>
+{% endblock %}

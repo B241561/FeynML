@@ -437,7 +437,8 @@ class AlertEngine:
                    version_id: Optional[int] = None,
                    status: Optional[str] = None,
                    severity: Optional[str] = None,
-                   limit: int = 50) -> List[Dict[str, Any]]:
+                   limit: int = 50,
+                   model_ids: Optional[List[int]] = None) -> List[Dict[str, Any]]:
         """
         Retrieve alerts with optional filters.
         
@@ -457,6 +458,9 @@ class AlertEngine:
             return []
         
         query = self.db_session.query(Alert)
+        
+        if model_ids is not None:
+            query = query.filter(Alert.model_id.in_(model_ids))
         
         if model_id:
             query = query.filter_by(model_id=model_id)

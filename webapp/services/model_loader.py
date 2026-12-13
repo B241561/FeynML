@@ -1,5 +1,9 @@
 import joblib
 
+from engine.paths import is_desktop_mode
+
+MODEL_UPLOAD_UNAVAILABLE = "Model upload is available in the Desktop Edition."
+
 # Authoritative feature list for FeynML Failure Detector
 # These are the ONLY 16 features the RandomForestClassifier was trained on
 FEYNML_MODEL_FEATURES = [
@@ -40,6 +44,10 @@ def load_model(filepath):
     Raises:
         ValueError: If the file extension is not supported or the model is invalid.
     """
+    # Unpickling runs arbitrary code, so never do it on a shared web server.
+    if not is_desktop_mode():
+        raise PermissionError(MODEL_UPLOAD_UNAVAILABLE)
+
     if not (filepath.endswith('.pkl') or filepath.endswith('.joblib')):
         raise ValueError("Unsupported model format. Please upload a .pkl or .joblib file.")
 
