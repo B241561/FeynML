@@ -3,8 +3,9 @@ import json
 from uuid import uuid4
 from datetime import datetime
 
-BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-OUT_DIR = os.path.join(BASE_DIR, 'reports', 'generated')
+from engine.paths import get_generated_reports_dir
+
+OUT_DIR = get_generated_reports_dir()
 os.makedirs(OUT_DIR, exist_ok=True)
 
 

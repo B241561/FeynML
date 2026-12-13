@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Diagnostics{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <div class="d-flex justify-content-between align-items-center">
+    <h2 class="mb-0"><i class="bi bi-activity"></i> Diagnostics</h2>
+    <button class="btn btn-outline-secondary btn-sm" type="button" id="copy-diag">Copy for a bug report</button>
+  </div>
+  <p class="text-muted small mt-2">Secrets and e-mail addresses are removed from logs before they are written and again before they are shown.</p>
+  <table class="table table-sm">{% for k, v in info.items() %}<tr><th style="width:220px">{{ k }}</th><td><code>{{ v }}</code></td></tr>{% endfor %}</table>
+  <div class="row">
+    <div class="col-md-6"><h5>Engines and modules</h5>
+      <ul class="list-unstyled small">{% for name, err in engines %}
+        <li>{% if err %}<span class="text-danger">✗</span> {{ name }} <span class="text-muted">{{ err }}</span>{% else %}<span class="text-success">✓</span> {{ name }}{% endif %}</li>{% endfor %}</ul></div>
+    <div class="col-md-6"><h5>Optional features</h5>
+      <ul class="list-unstyled small">{% for name, ok in features %}
+        <li><span class="{{ 'text-success' if ok else 'text-warning' }}">{{ '✓' if ok else '–' }}</span> {{ name }}</li>{% endfor %}</ul></div>
+  </div>
+  {% if logs is not none %}
+  <h5>Recent log ({{ logs|length }} lines)</h5>
+  <pre class="bg-light p-2 small" style="max-height:420px;overflow:auto">{% for line in logs %}{{ line }}
+{% endfor %}</pre>
+  {% else %}<p class="small text-muted">Logs and file locations are shown in the desktop edition and to administrators.</p>{% endif %}
+  <script id="diag-text" type="application/json">{{ text|tojson }}</script>
+  <script>
+  document.getElementById('copy-diag').addEventListener('click', function () {
+    const text = JSON.parse(document.getElementById('diag-text').textContent);
+    navigator.clipboard.writeText(text).then(() => { this.textContent = 'Copied'; });
+  });
+  </script>
+</div>
+{% endblock %}

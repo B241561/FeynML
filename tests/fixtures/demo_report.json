@@ -1,0 +1,1196 @@
+{
+ "drift": {
+  "module": "DriftEngine",
+  "timestamp": "2026-12-13T23:49:19",
+  "severity": "CRITICAL",
+  "status": "FAILED",
+  "passed": false,
+  "findings": {
+   "per_feature": [
+    {
+     "feature": "age",
+     "type": "numeric",
+     "ks_stat": 0.08,
+     "pvalue": 0.62998,
+     "pvalue_unavailable": false,
+     "psi": 0.147,
+     "significant_drift": false,
+     "status": "WARN"
+    },
+    {
+     "feature": "income",
+     "type": "numeric",
+     "ks_stat": 0.6286,
+     "pvalue": 0.0,
+     "pvalue_unavailable": false,
+     "psi": 3.5578,
+     "significant_drift": true,
+     "status": "DRIFT"
+    },
+    {
+     "feature": "credit_score",
+     "type": "numeric",
+     "ks_stat": 0.4571,
+     "pvalue": 0.0,
+     "pvalue_unavailable": false,
+     "psi": 2.7567,
+     "significant_drift": true,
+     "status": "DRIFT"
+    },
+    {
+     "feature": "debt_to_income",
+     "type": "numeric",
+     "ks_stat": 0.0743,
+     "pvalue": 0.71974,
+     "pvalue_unavailable": false,
+     "psi": 0.0254,
+     "significant_drift": false,
+     "status": "STABLE"
+    },
+    {
+     "feature": "loan_amount",
+     "type": "numeric",
+     "ks_stat": 0.12,
+     "pvalue": 0.16084,
+     "pvalue_unavailable": false,
+     "psi": 0.1128,
+     "significant_drift": false,
+     "status": "WARN"
+    },
+    {
+     "feature": "employment_years",
+     "type": "numeric",
+     "ks_stat": 0.0571,
+     "pvalue": 0.9375,
+     "pvalue_unavailable": false,
+     "psi": 0.1456,
+     "significant_drift": false,
+     "status": "WARN"
+    },
+    {
+     "feature": "collections_flag",
+     "type": "numeric",
+     "ks_stat": 0.0686,
+     "pvalue": 0.80516,
+     "pvalue_unavailable": false,
+     "psi": 0.0196,
+     "significant_drift": false,
+     "status": "STABLE"
+    }
+   ],
+   "drifted": [
+    "income",
+    "credit_score"
+   ],
+   "warned": [
+    "age",
+    "loan_amount",
+    "employment_years"
+   ],
+   "domain_auc": 0.8945,
+   "domain_error": null,
+   "mean_psi": 0.9664,
+   "n_features": 9,
+   "num_drifted_features": 2,
+   "num_warned_features": 3,
+   "alerts": [
+    {
+     "level": "HIGH",
+     "message": "2 feature(s) show significant drift: ['income', 'credit_score']. Model retraining recommended."
+    },
+    {
+     "level": "MEDIUM",
+     "message": "3 feature(s) show borderline drift: ['age', 'loan_amount', 'employment_years']. Monitor closely."
+    },
+    {
+     "level": "HIGH",
+     "message": "Domain classifier AUC=0.894 indicates the production distribution is distinguishable from training."
+    }
+   ],
+   "excluded_features": [
+    "applicant_id",
+    "prediction"
+   ],
+   "audit_log": [
+    "[Feature Excluded] applicant_id (Identifier Column)",
+    "[Feature Excluded] prediction (Model Output Column)"
+   ]
+  },
+  "log": [
+   "[23:49:18] [INFO] [DriftEngine] Starting DriftEngine",
+   "[23:49:18] [INFO] [DriftEngine]   age: WARN (p=0.6300, psi=0.1470)",
+   "[23:49:18] [INFO] [DriftEngine]   income: DRIFT (p=0.0000, psi=3.5578)",
+   "[23:49:18] [INFO] [DriftEngine]   credit_score: DRIFT (p=0.0000, psi=2.7567)",
+   "[23:49:18] [INFO] [DriftEngine]   debt_to_income: STABLE (p=0.7197, psi=0.0254)",
+   "[23:49:18] [INFO] [DriftEngine]   loan_amount: WARN (p=0.1608, psi=0.1128)",
+   "[23:49:18] [INFO] [DriftEngine]   employment_years: WARN (p=0.9375, psi=0.1456)",
+   "[23:49:18] [INFO] [DriftEngine]   collections_flag: STABLE (p=0.8052, psi=0.0196)"
+  ]
+ },
+ "calibration": {
+  "label": "model",
+  "n": 350,
+  "n_bins": 10,
+  "ece": 0.1295,
+  "mce": 0.267923,
+  "severity": "HIGH",
+  "interpretation": "ECE 10\u201320% \u2014 calibration is moderate; consider recalibration.",
+  "brier": 0.209588,
+  "bss": 0.120164,
+  "ece_score": 0.1295,
+  "calibration_label": "Poorly calibrated",
+  "prediction_source": "user_supplied",
+  "model_type": "None"
+ },
+ "fairness": {
+  "axes": [
+   "group"
+  ],
+  "per_axis": {
+   "group": {
+    "group_name": "group",
+    "group_names": [
+     "A",
+     "B"
+    ],
+    "per_group_rates": {
+     "A": {
+      "n": 189,
+      "TP": 106,
+      "FP": 42,
+      "TN": 32,
+      "FN": 9,
+      "TPR": 0.9217391304347826,
+      "FPR": 0.5675675675675675,
+      "TNR": 0.43243243243243246,
+      "FNR": 0.0782608695652174,
+      "PPV": 0.7162162162162162,
+      "NPV": 0.7804878048780488,
+      "base_rate": 0.6084656084656085,
+      "selection_rate": 0.783068783068783,
+      "accuracy": 0.7301587301587301
+     },
+     "B": {
+      "n": 161,
+      "TP": 98,
+      "FP": 62,
+      "TN": 1,
+      "FN": 0,
+      "TPR": 1.0,
+      "FPR": 0.9841269841269841,
+      "TNR": 0.015873015873015872,
+      "FNR": 0.0,
+      "PPV": 0.6125,
+      "NPV": 1.0,
+      "base_rate": 0.6086956521739131,
+      "selection_rate": 0.9937888198757764,
+      "accuracy": 0.6149068322981367
+     }
+    },
+    "demographic_parity": {
+     "metric": "Demographic Parity",
+     "selection_rates": {
+      "A": 0.7831,
+      "B": 0.9938
+     },
+     "max_difference": 0.2107,
+     "passes": false,
+     "interpretation": "Max selection rate gap = 0.211. \u2717 Fairness concern."
+    },
+    "equalized_odds": {
+     "metric": "Equalized Odds",
+     "per_group": {
+      "A": {
+       "TPR": 0.9217,
+       "FPR": 0.5676,
+       "n": 189
+      },
+      "B": {
+       "TPR": 1.0,
+       "FPR": 0.9841,
+       "n": 161
+      }
+     },
+     "TPR_gap": 0.0783,
+     "FPR_gap": 0.4166,
+     "tpr_gap": 0.0783,
+     "fpr_gap": 0.4166,
+     "max_gap": 0.4166,
+     "passes": false,
+     "interpretation": "TPR gap=0.078, FPR gap=0.417. \u2717 Equalized odds violated."
+    },
+    "equal_opportunity": {
+     "metric": "Equal Opportunity",
+     "TPR_per_group": {
+      "A": 0.9217,
+      "B": 1.0
+     },
+     "TPR_gap": 0.0783,
+     "passes": true,
+     "interpretation": "TPR gap=0.078. \u2713 Equal opportunity satisfied."
+    },
+    "predictive_parity": {
+     "metric": "Predictive Parity",
+     "PPV_per_group": {
+      "A": 0.7162,
+      "B": 0.6125
+     },
+     "PPV_gap": 0.1037,
+     "base_rates": {
+      "A": 0.6085,
+      "B": 0.6087
+     },
+     "passes": false,
+     "interpretation": "PPV gap=0.104. \u2717 Predictive parity violated."
+    },
+    "disparate_impact": {
+     "metric": "Disparate Impact",
+     "privileged_group": "A",
+     "unprivileged_group": "B",
+     "selection_rate_privileged": 0.7831,
+     "selection_rate_unprivileged": 0.9938,
+     "disparate_impact_ratio": 1.2691,
+     "di_ratio": 1.2691,
+     "passes": false,
+     "eeoc_passes": false,
+     "interpretation": "DI = 1.269. \u2717 EEOC adverse impact against A."
+    },
+    "summary": {
+     "dp_gap": 0.2107,
+     "eo_max_gap": 0.4166,
+     "di_ratio": 1.2691,
+     "worst_group": "B"
+    },
+    "severity": "MEDIUM",
+    "warnings": [],
+    "passed": false
+   }
+  },
+  "intersectional": null,
+  "violations": [],
+  "warnings": [],
+  "severity": "MEDIUM",
+  "threshold": 0.1,
+  "summary": "Fairness audit across 1 axes. Severity: MEDIUM. 0 violations, 0 warnings."
+ },
+ "slice": {
+  "module": "SlicerEngine",
+  "timestamp": "2026-12-13T23:49:22",
+  "severity": "CRITICAL",
+  "status": "FAILED",
+  "passed": false,
+  "findings": {
+   "slices": [
+    {
+     "predicate": {
+      "collections_flag_binned": "collections_flag_bin1"
+     },
+     "description": "Slice(collections_flag_binned=collections_flag_bin1)",
+     "size": 140,
+     "effect_size": 1.9806,
+     "slice_loss": 0.73571,
+     "rest_loss": 0.04762,
+     "p_value": 0.0,
+     "severity": "CRITICAL"
+    },
+    {
+     "predicate": {
+      "group": "B",
+      "prediction_binned": "prediction_bin2"
+     },
+     "description": "Slice(group=B AND prediction_binned=prediction_bin2)",
+     "size": 35,
+     "effect_size": 0.8744,
+     "slice_loss": 0.68571,
+     "rest_loss": 0.28254,
+     "p_value": 1e-05,
+     "severity": "HIGH"
+    },
+    {
+     "predicate": {
+      "debt_to_income_binned": "debt_to_income_bin0"
+     },
+     "description": "Slice(debt_to_income_binned=debt_to_income_bin0)",
+     "size": 86,
+     "effect_size": 0.6682,
+     "slice_loss": 0.55814,
+     "rest_loss": 0.24621,
+     "p_value": 0.0,
+     "severity": "MEDIUM"
+    },
+    {
+     "predicate": {
+      "credit_score_binned": "credit_score_bin3",
+      "group": "B"
+     },
+     "description": "Slice(credit_score_binned=credit_score_bin3 AND group=B)",
+     "size": 45,
+     "effect_size": 0.614,
+     "slice_loss": 0.57778,
+     "rest_loss": 0.28525,
+     "p_value": 0.00024,
+     "severity": "MEDIUM"
+    },
+    {
+     "predicate": {
+      "prediction_binned": "prediction_bin1"
+     },
+     "description": "Slice(prediction_binned=prediction_bin1)",
+     "size": 88,
+     "effect_size": 0.4021,
+     "slice_loss": 0.46591,
+     "rest_loss": 0.27481,
+     "p_value": 0.00093,
+     "severity": "LOW"
+    }
+   ],
+   "n_slices_found": 5,
+   "worst_slice": {
+    "predicate": {
+     "collections_flag_binned": "collections_flag_bin1"
+    },
+    "description": "Slice(collections_flag_binned=collections_flag_bin1)",
+    "size": 140,
+    "effect_size": 1.9806,
+    "slice_loss": 0.73571,
+    "rest_loss": 0.04762,
+    "p_value": 0.0,
+    "severity": "CRITICAL"
+   },
+   "overall_loss": 0.32286,
+   "task": "classification",
+   "n_samples": 350,
+   "recommendations": [
+    "Slice 'Slice(collections_flag_binned=collections_flag_bin1)': loss=0.736 (effect=1.98, n=140). Investigate data quality and representation for this subgroup.",
+    "Slice 'Slice(group=B AND prediction_binned=prediction_bin2)': loss=0.686 (effect=0.87, n=35). Investigate data quality and representation for this subgroup.",
+    "Slice 'Slice(debt_to_income_binned=debt_to_income_bin0)': loss=0.558 (effect=0.67, n=86). Investigate data quality and representation for this subgroup."
+   ]
+  },
+  "log": [
+   "[23:49:19] [INFO] [SlicerEngine] Starting SlicerEngine",
+   "[23:49:19] [INFO] [SlicerEngine] Slicing: n=350, k=5, effect_threshold=0.2",
+   "[23:49:19] [INFO] [SlicerEngine] Overall classification loss: 0.3229",
+   "[23:49:22] [INFO] [SlicerEngine] Found 5 slices. Worst effect=1.981"
+  ]
+ },
+ "label_noise": {
+  "module": "LabelNoiseEngine",
+  "timestamp": "2026-12-13T23:49:22",
+  "severity": "HIGH",
+  "status": "FAILED",
+  "passed": false,
+  "findings": {
+   "num_errors_detected": 170,
+   "total_samples": 350,
+   "estimated_noise_fraction": 0.4857142857142857,
+   "is_asymmetric": true,
+   "noise_severity": 0.27416666666666667,
+   "avg_label_quality": 0.6390302857142857,
+   "error_indices": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    11,
+    12,
+    13,
+    17,
+    19,
+    21,
+    22,
+    26,
+    27,
+    29,
+    30,
+    31
+   ],
+   "error_details": [
+    {
+     "sample_index": 33,
+     "true_label": 0,
+     "predicted_label": 1,
+     "noise_probability": 0.99,
+     "disagreement": true,
+     "confidence": 0.99,
+     "reason": "disagreement"
+    },
+    {
+     "sample_index": 36,
+     "true_label": 0,
+     "predicted_label": 1,
+     "noise_probability": 0.99,
+     "disagreement": true,
+     "confidence": 0.99,
+     "reason": "disagreement"
+    },
+    {
+     "sample_index": 95,
+     "true_label": 0,
+     "predicted_label": 1,
+     "noise_probability": 0.99,
+     "disagreement": true,
+     "confidence": 0.99,
+     "reason": "disagreement"
+    },
+    {
+     "sample_index": 144,
+     "true_label": 0,
+     "predicted_label": 1,
+     "noise_probability": 0.99,
+     "disagreement": true,
+     "confidence": 0.99,
+     "reason": "disagreement"
+    },
+    {
+     "sample_index": 173,
+     "true_label": 0,
+     "predicted_label": 1,
+     "noise_probability": 0.99,
+     "disagreement": true,
+     "confidence": 0.99,
+     "reason": "disagreement"
+    }
+   ],
+   "per_class_noise": [
+    {
+     "class_label": 0,
+     "total_samples": 137,
+     "error_samples": 71,
+     "error_rate": 0.5182481751824818
+    },
+    {
+     "class_label": 1,
+     "total_samples": 213,
+     "error_samples": 99,
+     "error_rate": 0.4647887323943662
+    }
+   ]
+  },
+  "log": [
+   "[23:49:22] [INFO] [LabelNoiseEngine] Starting LabelNoiseEngine",
+   "[23:49:22] [INFO] [LabelNoiseEngine] Starting Label Noise audit...",
+   "[23:49:22] [INFO] [LabelNoiseEngine] Audit complete. Detected 170 errors."
+  ]
+ },
+ "leakage": {
+  "module": "LeakageEngine",
+  "timestamp": "2026-12-13T23:49:22",
+  "severity": "CRITICAL",
+  "status": "FAILED",
+  "passed": false,
+  "findings": {
+   "summary": "Detected 1 potential leakage issues:\n- [MEDIUM] collections_flag: target_leakage (Score: 0.94)",
+   "num_suspects": 1,
+   "suspects": [
+    {
+     "feature": "collections_flag",
+     "score": 0.9404064288406841,
+     "type": "target_leakage",
+     "severity": "MEDIUM"
+    }
+   ],
+   "full_report": {
+    "target_leakage": {
+     "scores": {
+      "applicant_id": 0.0,
+      "age": 0.013227785202700515,
+      "income": 0.12165450121654509,
+      "credit_score": 0.2795312018093967,
+      "loan_amount": 0.0,
+      "employment_years": 0.08707720777218064,
+      "group": 0.0,
+      "collections_flag": 0.9404064288406841
+     }
+    },
+    "temporal_leakage": {
+     "future_features": []
+    }
+   }
+  },
+  "log": [
+   "[23:49:22] [INFO] [LeakageEngine] Starting LeakageEngine",
+   "[23:49:22] [INFO] [LeakageEngine] Starting Leakage scan...",
+   "[23:49:22] [INFO] [LeakageEngine] Leakage scan complete. Found 1 suspects."
+  ]
+ },
+ "missing_data": {
+  "module": "MissingDataEngine",
+  "timestamp": "2026-12-13T23:49:22",
+  "severity": "NONE",
+  "status": "SUCCESS",
+  "passed": true,
+  "findings": {
+   "missingness_rates": {
+    "applicant_id": 0.0,
+    "age": 0.0,
+    "income": 0.0,
+    "credit_score": 0.0,
+    "debt_to_income": 0.0,
+    "loan_amount": 0.0,
+    "employment_years": 0.0,
+    "group": 0.0,
+    "application_date": 0.0,
+    "collections_flag": 0.0,
+    "prediction": 0.0
+   },
+   "mechanisms": {
+    "applicant_id": "NONE",
+    "age": "NONE",
+    "income": "NONE",
+    "credit_score": "NONE",
+    "debt_to_income": "NONE",
+    "loan_amount": "NONE",
+    "employment_years": "NONE",
+    "group": "NONE",
+    "application_date": "NONE",
+    "collections_flag": "NONE",
+    "prediction": "NONE"
+   },
+   "global_mcar": {
+    "statistic": 0.0,
+    "pvalue": 1.0,
+    "mcar_likely": true,
+    "df": 0,
+    "error": "Insufficient degrees of freedom"
+   },
+   "signal_strength": {},
+   "max_missing_rate": 0.0
+  },
+  "log": [
+   "[23:49:22] [INFO] [MissingDataEngine] Starting MissingDataEngine",
+   "[23:49:22] [INFO] [MissingDataEngine] Starting Missing Data audit...",
+   "[23:49:22] [INFO] [MissingDataEngine] Missing Data audit complete. Max rate: 0.00%"
+  ]
+ },
+ "root_cause": {
+  "investigation_id": "inv_de81201d7347",
+  "health_status": "Critical",
+  "confidence": 87,
+  "root_causes": [
+   {
+    "cause": "collections_flag target leakage",
+    "score": 100,
+    "severity": "CRITICAL",
+    "evidence": [
+     "Leakage confidence=0.940"
+    ],
+    "category": "target_leakage",
+    "source_modules": [
+     "leakage_engine"
+    ],
+    "domain_translation": "This feature has changed significantly since training. Model predictions may be unreliable. Immediate retraining recommended."
+   },
+   {
+    "cause": "income feature drift",
+    "score": 100,
+    "severity": "CRITICAL",
+    "evidence": [
+     "PSI=3.558, KS=0.629"
+    ],
+    "category": "feature_drift",
+    "source_modules": [
+     "drift_engine"
+    ],
+    "domain_translation": "This feature has changed significantly since training. Model predictions may be unreliable. Immediate retraining recommended."
+   },
+   {
+    "cause": "credit_score feature drift",
+    "score": 100,
+    "severity": "CRITICAL",
+    "evidence": [
+     "PSI=2.757, KS=0.457"
+    ],
+    "category": "feature_drift",
+    "source_modules": [
+     "drift_engine"
+    ],
+    "domain_translation": "This feature has changed significantly since training. Model predictions may be unreliable. Immediate retraining recommended."
+   },
+   {
+    "cause": "Slice failure: Slice(collections_flag_binned=collections_flag_bin1)",
+    "score": 100,
+    "severity": "HIGH",
+    "evidence": [
+     "Effect size=1.98, loss gap=0.413"
+    ],
+    "category": "slice_degradation",
+    "source_modules": [
+     "slicer_engine"
+    ],
+    "domain_translation": "This feature has changed substantially since training. Consider retraining the model soon."
+   },
+   {
+    "cause": "Slice failure: Slice(group=B AND prediction_binned=prediction_bin2)",
+    "score": 100,
+    "severity": "HIGH",
+    "evidence": [
+     "Effect size=0.87, loss gap=0.363"
+    ],
+    "category": "slice_degradation",
+    "source_modules": [
+     "slicer_engine"
+    ],
+    "domain_translation": "This feature has changed substantially since training. Consider retraining the model soon."
+   },
+   {
+    "cause": "Slice failure: Slice(debt_to_income_binned=debt_to_income_bin0)",
+    "score": 100,
+    "severity": "HIGH",
+    "evidence": [
+     "Effect size=0.67, loss gap=0.235"
+    ],
+    "category": "slice_degradation",
+    "source_modules": [
+     "slicer_engine"
+    ],
+    "domain_translation": "This feature has changed substantially since training. Consider retraining the model soon."
+   },
+   {
+    "cause": "Slice failure: Slice(credit_score_binned=credit_score_bin3 AND group=B)",
+    "score": 100,
+    "severity": "HIGH",
+    "evidence": [
+     "Effect size=0.61, loss gap=0.255"
+    ],
+    "category": "slice_degradation",
+    "source_modules": [
+     "slicer_engine"
+    ],
+    "domain_translation": "This feature has changed substantially since training. Consider retraining the model soon."
+   },
+   {
+    "cause": "Calibration degradation",
+    "score": 50,
+    "severity": "HIGH",
+    "evidence": [
+     "ECE=0.1295, Brier=N/A"
+    ],
+    "category": "calibration",
+    "source_modules": [
+     "calibration_engine"
+    ],
+    "domain_translation": "This feature has changed substantially since training. Consider retraining the model soon."
+   },
+   {
+    "cause": "Slice failure: Slice(prediction_binned=prediction_bin1)",
+    "score": 40,
+    "severity": "MEDIUM",
+    "evidence": [
+     "Effect size=0.40, loss gap=0.143"
+    ],
+    "category": "slice_degradation",
+    "source_modules": [
+     "slicer_engine"
+    ],
+    "domain_translation": "This feature has changed somewhat since training. Monitor performance closely."
+   }
+  ],
+  "evidence": [
+   "2 features show drift. 5 problematic data slices. calibration degradation detected."
+  ],
+  "recommended_actions": [
+   "Root Cause:\n2 features show significant drift\n\nHighest Priority:\nincome (score=100)\n\nEvidence:\nincome PSI=3.558, KS=0.629\ncredit_score PSI=2.757, KS=0.457\n\nWhy it matters:\nDistributional shift between training and production data means the model is scoring inputs it was not built to handle. Predictions for affected segments may be unreliable until the model is retrained on representative production samples.\n\nRecommended workflow:\n1. Investigate highest-priority feature first.\n2. Compare train vs production distributions.\n3. Validate recent population shifts.\n4. Retrain using representative production data.\n5. Re-evaluate calibration.",
+   "Root Cause:\nCalibration degradation\n\nEvidence:\nECE=0.1295, Brier=N/A\n\nWhy it matters:\nA miscalibrated model produces confidence scores that do not reflect true outcome probabilities. Threshold-based decisions \u2014 approvals, alerts, risk tiers \u2014 built on these scores may be systematically wrong until calibration is restored.\n\nRecommended workflow:\n1. Apply post-hoc calibration (Platt scaling or isotonic regression).\n2. Validate calibration on held-out data.\n3. Monitor ECE over time.\n4. Consider retraining if calibration degrades persistently.",
+   "Root Cause:\nTarget leakage detected in 1 feature(s)\n\nEvidence:\nLeakage confidence=0.940\n\nWhy it matters:\nTarget leakage allows the model to learn from information that is unavailable at prediction time. All reported performance metrics are invalid until leakage is removed and the model is retrained. This is the highest-priority finding in this investigation.\n\nRecommended workflow:\n1. Remove leakage sources from features.\n2. Retrain model without leaked features.\n3. Revalidate all performance metrics on clean data.",
+   "Root Cause:\nSlice failure: Slice(collections_flag_binned=collections_flag_bin1)\n\nEvidence:\nEffect size=1.98, loss gap=0.413\n\nWhy it matters:\nSegment-level degradation is often invisible in aggregate metrics \u2014 overall accuracy can remain stable while a specific subgroup experiences significantly higher error rates. This creates silent reliability risk for the affected population.\n\nRecommended workflow:\n1. Investigate affected segments.\n2. Consider targeted data collection.\n3. Evaluate segment-specific model adjustments.",
+   "Root Cause:\nSlice failure: Slice(group=B AND prediction_binned=prediction_bin2)\n\nEvidence:\nEffect size=0.87, loss gap=0.363\n\nWhy it matters:\nSegment-level degradation is often invisible in aggregate metrics \u2014 overall accuracy can remain stable while a specific subgroup experiences significantly higher error rates. This creates silent reliability risk for the affected population.\n\nRecommended workflow:\n1. Investigate affected segments.\n2. Consider targeted data collection.\n3. Evaluate segment-specific model adjustments."
+  ],
+  "generated_at": "2026-12-13T23:49:22.286446",
+  "module": "AutoRootCauseEngine",
+  "metadata": {
+   "evidence_summary": "2 features show drift. 5 problematic data slices. calibration degradation detected.",
+   "excluded_features": [],
+   "audit_log": [
+    "[Leakage Detected] collections_flag (Confidence: 0.940)"
+   ],
+   "canonical_drift_count": 2,
+   "confidence_drivers": {
+    "drift_evidence": "STRONG",
+    "calibration_evidence": "MODERATE",
+    "noise_evidence": "STRONG",
+    "agreement": "HIGH",
+    "coverage": "HIGH",
+    "conflicts": "NONE"
+   },
+   "confidence_scores": {
+    "confidence_score_v2": 90,
+    "confidence_score_legacy": 87
+   },
+   "confidence_formula_v2": "confidence_score_v2 = max(50, min(95, round(50 + (raw_total / 100.0) * 50)))",
+   "confidence_explanation_v2": {
+    "version": "2.0",
+    "drivers": {
+     "drift_evidence": "STRONG",
+     "calibration_evidence": "MODERATE",
+     "noise_evidence": "STRONG",
+     "agreement": "HIGH",
+     "coverage": "HIGH",
+     "conflicts": "NONE"
+    },
+    "breakdown": {
+     "drift_evidence": {
+      "label": "Drift Evidence",
+      "level": "STRONG",
+      "points": 20
+     },
+     "calibration_evidence": {
+      "label": "Calibration",
+      "level": "MODERATE",
+      "points": 10
+     },
+     "noise_evidence": {
+      "label": "Noise",
+      "level": "STRONG",
+      "points": 20
+     },
+     "agreement": {
+      "label": "Agreement",
+      "level": "HIGH",
+      "points": 15
+     },
+     "coverage": {
+      "label": "Coverage",
+      "level": "HIGH",
+      "points": 15
+     },
+     "conflicts": {
+      "label": "Conflicts",
+      "level": "NONE",
+      "points": 0
+     }
+    },
+    "raw_total": 80,
+    "normalized_score_before_bounds": 90.0,
+    "bounded_range": {
+     "min": 50,
+     "max": 95
+    },
+    "confidence_score_v2": 90,
+    "confidence_score_legacy": 87
+   },
+   "risk": {
+    "score": 29.5,
+    "score_pct": 79.3,
+    "level": "CRITICAL",
+    "breakdown": {
+     "leakage": "CRITICAL",
+     "label_noise": "HIGH",
+     "drift": "CRITICAL",
+     "calibration": "HIGH",
+     "missing_data": "NONE",
+     "fairness": "MEDIUM",
+     "root_cause": "CRITICAL"
+    },
+    "component_details": {
+     "leakage": {
+      "severity": "CRITICAL",
+      "severity_value": 4.0,
+      "weight": 2.0,
+      "contribution": 8.0,
+      "max_contribution": 8.0
+     },
+     "label_noise": {
+      "severity": "HIGH",
+      "severity_value": 3.0,
+      "weight": 1.5,
+      "contribution": 4.5,
+      "max_contribution": 6.0
+     },
+     "drift": {
+      "severity": "CRITICAL",
+      "severity_value": 4.0,
+      "weight": 1.0,
+      "contribution": 4.0,
+      "max_contribution": 4.0
+     },
+     "calibration": {
+      "severity": "HIGH",
+      "severity_value": 3.0,
+      "weight": 1.0,
+      "contribution": 3.0,
+      "max_contribution": 4.0
+     },
+     "missing_data": {
+      "severity": "NONE",
+      "severity_value": 0.0,
+      "weight": 0.8,
+      "contribution": 0.0,
+      "max_contribution": 3.2
+     },
+     "fairness": {
+      "severity": "MEDIUM",
+      "severity_value": 2.0,
+      "weight": 1.0,
+      "contribution": 2.0,
+      "max_contribution": 4.0
+     },
+     "root_cause": {
+      "severity": "CRITICAL",
+      "severity_value": 4.0,
+      "weight": 2.0,
+      "contribution": 8.0,
+      "max_contribution": 8.0
+     }
+    },
+    "risk_breakdown_details": [
+     {
+      "component": "leakage",
+      "severity": "CRITICAL",
+      "weight": 2.0,
+      "contribution": 8.0
+     },
+     {
+      "component": "label_noise",
+      "severity": "HIGH",
+      "weight": 1.5,
+      "contribution": 4.5
+     },
+     {
+      "component": "drift",
+      "severity": "CRITICAL",
+      "weight": 1.0,
+      "contribution": 4.0
+     },
+     {
+      "component": "calibration",
+      "severity": "HIGH",
+      "weight": 1.0,
+      "contribution": 3.0
+     },
+     {
+      "component": "missing_data",
+      "severity": "NONE",
+      "weight": 0.8,
+      "contribution": 0.0
+     },
+     {
+      "component": "fairness",
+      "severity": "MEDIUM",
+      "weight": 1.0,
+      "contribution": 2.0
+     },
+     {
+      "component": "root_cause",
+      "severity": "CRITICAL",
+      "weight": 2.0,
+      "contribution": 8.0
+     }
+    ],
+    "reasons": [
+     {
+      "component": "leakage",
+      "severity": "CRITICAL",
+      "weight": 2.0
+     },
+     {
+      "component": "label_noise",
+      "severity": "HIGH",
+      "weight": 1.5
+     },
+     {
+      "component": "drift",
+      "severity": "CRITICAL",
+      "weight": 1.0
+     },
+     {
+      "component": "calibration",
+      "severity": "HIGH",
+      "weight": 1.0
+     },
+     {
+      "component": "fairness",
+      "severity": "MEDIUM",
+      "weight": 1.0
+     },
+     {
+      "component": "root_cause",
+      "severity": "CRITICAL",
+      "weight": 2.0
+     }
+    ],
+    "percent_thresholds": {
+     "LOW": [
+      0.0,
+      15.0
+     ],
+     "MEDIUM": [
+      15.0,
+      40.0
+     ],
+     "HIGH": [
+      40.0,
+      70.0
+     ],
+     "CRITICAL": [
+      70.0,
+      100.0
+     ]
+    },
+    "severity_map": {
+     "NONE": 0,
+     "LOW": 1,
+     "MEDIUM": 2,
+     "HIGH": 3,
+     "CRITICAL": 4
+    },
+    "component_weights": {
+     "leakage": 2.0,
+     "label_noise": 1.5,
+     "drift": 1.0,
+     "calibration": 1.0,
+     "missing_data": 0.8,
+     "fairness": 1.0,
+     "root_cause": 2.0
+    }
+   },
+   "risk_explanation": "Target leakage detected in collections_flag. Estimated label noise rate is 48.6%. 2 drifted feature(s) detected. Calibration reported ECE=12.95%. Fairness severity: MEDIUM"
+  },
+  "confidence_drivers": {
+   "drift_evidence": "STRONG",
+   "calibration_evidence": "MODERATE",
+   "noise_evidence": "STRONG",
+   "agreement": "HIGH",
+   "coverage": "HIGH",
+   "conflicts": "NONE"
+  },
+  "confidence_score_v2": 90,
+  "confidence_score_legacy": 87,
+  "confidence_formula_v2": "confidence_score_v2 = max(50, min(95, round(50 + (raw_total / 100.0) * 50)))",
+  "confidence_explanation_v2": {
+   "version": "2.0",
+   "drivers": {
+    "drift_evidence": "STRONG",
+    "calibration_evidence": "MODERATE",
+    "noise_evidence": "STRONG",
+    "agreement": "HIGH",
+    "coverage": "HIGH",
+    "conflicts": "NONE"
+   },
+   "breakdown": {
+    "drift_evidence": {
+     "label": "Drift Evidence",
+     "level": "STRONG",
+     "points": 20
+    },
+    "calibration_evidence": {
+     "label": "Calibration",
+     "level": "MODERATE",
+     "points": 10
+    },
+    "noise_evidence": {
+     "label": "Noise",
+     "level": "STRONG",
+     "points": 20
+    },
+    "agreement": {
+     "label": "Agreement",
+     "level": "HIGH",
+     "points": 15
+    },
+    "coverage": {
+     "label": "Coverage",
+     "level": "HIGH",
+     "points": 15
+    },
+    "conflicts": {
+     "label": "Conflicts",
+     "level": "NONE",
+     "points": 0
+    }
+   },
+   "raw_total": 80,
+   "normalized_score_before_bounds": 90.0,
+   "bounded_range": {
+    "min": 50,
+    "max": 95
+   },
+   "confidence_score_v2": 90,
+   "confidence_score_legacy": 87
+  },
+  "risk_explanation": "Target leakage detected in collections_flag. Estimated label noise rate is 48.6%. 2 drifted feature(s) detected. Calibration reported ECE=12.95%. Fairness severity: MEDIUM",
+  "risk": {
+   "score": 29.5,
+   "score_pct": 79.3,
+   "level": "CRITICAL",
+   "breakdown": {
+    "leakage": "CRITICAL",
+    "label_noise": "HIGH",
+    "drift": "CRITICAL",
+    "calibration": "HIGH",
+    "missing_data": "NONE",
+    "fairness": "MEDIUM",
+    "root_cause": "CRITICAL"
+   },
+   "component_details": {
+    "leakage": {
+     "severity": "CRITICAL",
+     "severity_value": 4.0,
+     "weight": 2.0,
+     "contribution": 8.0,
+     "max_contribution": 8.0
+    },
+    "label_noise": {
+     "severity": "HIGH",
+     "severity_value": 3.0,
+     "weight": 1.5,
+     "contribution": 4.5,
+     "max_contribution": 6.0
+    },
+    "drift": {
+     "severity": "CRITICAL",
+     "severity_value": 4.0,
+     "weight": 1.0,
+     "contribution": 4.0,
+     "max_contribution": 4.0
+    },
+    "calibration": {
+     "severity": "HIGH",
+     "severity_value": 3.0,
+     "weight": 1.0,
+     "contribution": 3.0,
+     "max_contribution": 4.0
+    },
+    "missing_data": {
+     "severity": "NONE",
+     "severity_value": 0.0,
+     "weight": 0.8,
+     "contribution": 0.0,
+     "max_contribution": 3.2
+    },
+    "fairness": {
+     "severity": "MEDIUM",
+     "severity_value": 2.0,
+     "weight": 1.0,
+     "contribution": 2.0,
+     "max_contribution": 4.0
+    },
+    "root_cause": {
+     "severity": "CRITICAL",
+     "severity_value": 4.0,
+     "weight": 2.0,
+     "contribution": 8.0,
+     "max_contribution": 8.0
+    }
+   },
+   "risk_breakdown_details": [
+    {
+     "component": "leakage",
+     "severity": "CRITICAL",
+     "weight": 2.0,
+     "contribution": 8.0
+    },
+    {
+     "component": "label_noise",
+     "severity": "HIGH",
+     "weight": 1.5,
+     "contribution": 4.5
+    },
+    {
+     "component": "drift",
+     "severity": "CRITICAL",
+     "weight": 1.0,
+     "contribution": 4.0
+    },
+    {
+     "component": "calibration",
+     "severity": "HIGH",
+     "weight": 1.0,
+     "contribution": 3.0
+    },
+    {
+     "component": "missing_data",
+     "severity": "NONE",
+     "weight": 0.8,
+     "contribution": 0.0
+    },
+    {
+     "component": "fairness",
+     "severity": "MEDIUM",
+     "weight": 1.0,
+     "contribution": 2.0
+    },
+    {
+     "component": "root_cause",
+     "severity": "CRITICAL",
+     "weight": 2.0,
+     "contribution": 8.0
+    }
+   ],
+   "reasons": [
+    {
+     "component": "leakage",
+     "severity": "CRITICAL",
+     "weight": 2.0
+    },
+    {
+     "component": "label_noise",
+     "severity": "HIGH",
+     "weight": 1.5
+    },
+    {
+     "component": "drift",
+     "severity": "CRITICAL",
+     "weight": 1.0
+    },
+    {
+     "component": "calibration",
+     "severity": "HIGH",
+     "weight": 1.0
+    },
+    {
+     "component": "fairness",
+     "severity": "MEDIUM",
+     "weight": 1.0
+    },
+    {
+     "component": "root_cause",
+     "severity": "CRITICAL",
+     "weight": 2.0
+    }
+   ],
+   "percent_thresholds": {
+    "LOW": [
+     0.0,
+     15.0
+    ],
+    "MEDIUM": [
+     15.0,
+     40.0
+    ],
+    "HIGH": [
+     40.0,
+     70.0
+    ],
+    "CRITICAL": [
+     70.0,
+     100.0
+    ]
+   },
+   "severity_map": {
+    "NONE": 0,
+    "LOW": 1,
+    "MEDIUM": 2,
+    "HIGH": 3,
+    "CRITICAL": 4
+   },
+   "component_weights": {
+    "leakage": 2.0,
+    "label_noise": 1.5,
+    "drift": 1.0,
+    "calibration": 1.0,
+    "missing_data": 0.8,
+    "fairness": 1.0,
+    "root_cause": 2.0
+   }
+  },
+  "excluded_features": [],
+  "audit_log": [
+   "[Leakage Detected] collections_flag (Confidence: 0.940)"
+  ]
+ },
+ "overall_risk": "CRITICAL"
+}

@@ -1,15 +1,29 @@
 import os
+import sys
 import json
+import logging
+import re
 import traceback
 from datetime import datetime, timedelta
 from functools import wraps
+from uuid import uuid4
 from urllib.parse import urljoin, urlparse
 from werkzeug.utils import secure_filename
 import io
 import csv
+
+# Import numpy before plotly to fix PyInstaller frozen environment issue
+import numpy
+
 import plotly
 import plotly.graph_objects as go
 import plotly.express as px
+
+from webapp.chart_colors import FEYNML_CHART_COLORS
+from webapp.version import __version__
+from webapp.services.model_loader import MODEL_UPLOAD_UNAVAILABLE
+from engine import paths as storage
+from engine.health import check_engines, check_optional_features
 
 from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, send_file, send_from_directory
 from sqlalchemy import func, or_
@@ -39,30 +53,195 @@ except ImportError:
     pd = None
     PANDAS_AVAILABLE = False
 
-from webapp.routes.phase4_routes import phase4_bp
-from webapp.routes.chatbot_routes import chatbot_bp
-
 app = Flask(__name__)
-app.register_blueprint(phase4_bp)
-app.register_blueprint(chatbot_bp, url_prefix='/api/chatbot')
-app.debug = True
-app.config["PROPAGATE_EXCEPTIONS"] = True
-app.config["TRAP_HTTP_EXCEPTIONS"] = True
+
+
+def _update_info():
+    if not storage.is_desktop_mode():
+        return None
+    from engine import update_check
+    return update_check.latest if update_check.latest.get('available') else None
+
+
+@app.context_processor
+def inject_app_version():
+    return {'app_version': __version__, 'engine_failures': ENGINE_FAILURES,
+            'model_upload_enabled': storage.is_desktop_mode(),
+            'desktop_mode': storage.is_desktop_mode(),
+            'update_info': _update_info(),
+            'missing_optional_features': MISSING_OPTIONAL_FEATURES}
+
+
+# Register optional blueprints if their modules and optional deps are available.
+try:
+    from webapp.routes.phase4_routes import phase4_bp
+    app.register_blueprint(phase4_bp)
+except Exception:
+    pass
+
+try:
+    from webapp.routes.chatbot_routes import chatbot_bp
+    app.register_blueprint(chatbot_bp, url_prefix='/api/chatbot')
+except Exception:
+    pass
+
+try:
+    from webapp.routes.monitoring_routes import monitoring_bp
+    app.register_blueprint(monitoring_bp)
+except Exception:
+    pass
+
+try:
+    from webapp.routes.codebase_routes import codebase_bp
+    app.register_blueprint(codebase_bp)
+except Exception:
+    pass
+
+try:
+    from webapp.routes.evidence_routes import evidence_bp
+    app.register_blueprint(evidence_bp)
+except Exception:
+    pass
+
+try:
+    from webapp.routes.diagnostics_routes import diagnostics_bp
+    app.register_blueprint(diagnostics_bp)
+except Exception:
+    pass
+
+try:
+    from webapp.routes.ops_routes import ops_bp
+    app.register_blueprint(ops_bp)
+except Exception:
+    pass
+
+# Desktop: run scheduled monitoring jobs in the background (the web edition uses
+# an external cron calling /models/cron/run-due instead).
+if storage.is_desktop_mode() and os.environ.get('FEYNML_DISABLE_SCHEDULER', '').lower() != 'true':
+    try:
+        from engine.monitoring.scheduler import BackgroundScheduler
+        from webapp.services.batch_service import scheduled_job_runner
+        BackgroundScheduler(storage.get_jobs_file(), scheduled_job_runner(app)).start()
+    except Exception:
+        pass
+
+if storage.is_desktop_mode():
+    try:
+        from engine import update_check
+        update_check.check_in_background(__version__, storage.get_data_dir(), True)
+    except Exception:
+        pass
+
+# Code execution (proof runner/verifier) exists only in the desktop edition and is
+# never imported by the web server.
+if storage.is_desktop_mode():
+    try:
+        from webapp.routes.proof_routes import proof_bp
+        app.register_blueprint(proof_bp)
+    except Exception:
+        pass
+app.debug = os.environ.get('FEYNML_DEBUG', '').lower() == 'true'
+app.config["PROPAGATE_EXCEPTIONS"] = app.debug
+app.config["TRAP_HTTP_EXCEPTIONS"] = app.debug
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'feyn-ml-investigator-key-2024')
 
-# Database configuration
-BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-ROOT_DIR = os.path.abspath(os.path.join(BASE_DIR, '..'))
-DATABASE_PATH = os.path.join(ROOT_DIR, 'feynml.db')
+# Storage locations (dev/Render vs desktop) are decided in engine/paths.py
+DATABASE_PATH = storage.get_database_path()
+UPLOAD_FOLDER = storage.get_uploads_dir()
+REPORT_FOLDER = storage.get_reports_dir()
+LOG_FILE = storage.get_log_file()
+
 app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', f'sqlite:///{DATABASE_PATH}')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
-# Path configuration
-UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
-REPORT_FOLDER = os.path.join(BASE_DIR, 'reports')
-LOG_FILE = os.path.join(BASE_DIR, 'logs', 'app.log')
+# Largest request (dataset or model upload) a shared web server will accept.
+MAX_WEB_UPLOAD_BYTES = 50 * 1024 * 1024
+if not storage.is_desktop_mode():
+    app.config['MAX_CONTENT_LENGTH'] = MAX_WEB_UPLOAD_BYTES
 
+# Path configuration
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
+
+
+def _normalize_recommended_actions(actions):
+    """Convert legacy recommendation blobs into structured action objects."""
+    if not actions:
+        return []
+
+    section_pattern = re.compile(
+        r"(Root Cause|Highest Priority|Evidence|Why it matters|Recommended workflow):\s*",
+        re.IGNORECASE,
+    )
+
+    def _parse_steps(workflow_text):
+        workflow_text = str(workflow_text or "").strip()
+        if not workflow_text:
+            return []
+
+        numbered_steps = re.findall(
+            r"(?:^|\n)\s*\d+\.\s*(.+?)(?=(?:\n\s*\d+\.\s)|$)",
+            workflow_text,
+            flags=re.DOTALL,
+        )
+        if numbered_steps:
+            return [" ".join(step.split()) for step in numbered_steps if step.strip()]
+
+        fallback = " ".join(workflow_text.split())
+        return [fallback] if fallback else []
+
+    normalized = []
+    for action in actions:
+        if isinstance(action, dict):
+            title = str(action.get("title") or "Recommended action").strip()
+            evidence = str(action.get("evidence") or "").strip()
+            why = str(action.get("why") or "").strip()
+            steps = action.get("steps") or []
+            if isinstance(steps, str):
+                steps = _parse_steps(steps)
+            elif isinstance(steps, list):
+                steps = [str(step).strip() for step in steps if str(step).strip()]
+            normalized.append({
+                "title": title or "Recommended action",
+                "evidence": evidence,
+                "why": why,
+                "steps": steps,
+            })
+            continue
+
+        text = str(action or "").strip()
+        if not text:
+            continue
+
+        matches = list(section_pattern.finditer(text))
+        sections = {}
+        if matches:
+            for idx, match in enumerate(matches):
+                start = match.end()
+                end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+                label = match.group(1).strip().lower()
+                sections[label] = text[start:end].strip()
+
+        root_cause = sections.get("root cause", "")
+        highest_priority = sections.get("highest priority", "")
+        title = root_cause or "Recommended action"
+        if highest_priority:
+            title = f"{title} (Highest priority: {highest_priority})"
+
+        evidence = sections.get("evidence", "")
+        why = sections.get("why it matters", "")
+        steps = _parse_steps(sections.get("recommended workflow", ""))
+
+        if not matches:
+            why = " ".join(text.split())
+
+        normalized.append({
+            "title": title,
+            "evidence": evidence,
+            "why": why,
+            "steps": steps,
+        })
+
+    return normalized
 app.config['REPORT_FOLDER'] = REPORT_FOLDER
 
 # Ensure directories exist
@@ -70,9 +249,44 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(REPORT_FOLDER, exist_ok=True)
 os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
 
+# One rotating, redacted log file (engine/logging_setup.py). The lifecycle logger
+# keeps propagate=False, so the shared handler is attached to it directly.
+from engine.logging_setup import configure_logging
+_log_handler = configure_logging(LOG_FILE, extra_loggers=('feynml.report_lifecycle',))
+_report_lifecycle_logger = logging.getLogger('feynml.report_lifecycle')
+_report_lifecycle_logger.setLevel(logging.INFO)
+_report_lifecycle_logger.propagate = False
+_log = logging.getLogger('webapp.app')
+
+# Engines guard their own imports; surface any that failed to load.
+ENGINE_FAILURES = check_engines(_report_lifecycle_logger, desktop=storage.is_desktop_mode())
+MISSING_OPTIONAL_FEATURES = check_optional_features(_report_lifecycle_logger)
+
 ALLOWED_EXTENSIONS = {'csv', 'json'}
 _df_cache = {}
-runner = AnalysisRunner()
+# Lazy analysis runner: avoid importing heavy engine modules at import time
+runner = None
+
+
+def get_runner():
+    """Lazily instantiate AnalysisRunner when first needed.
+
+    Keeps module import lightweight for test collection. If the
+    analysis runner or its optional dependencies are unavailable,
+    this returns None and callers should handle that gracefully.
+    """
+    global runner
+    if runner is None:
+        try:
+            from webapp.services.analysis_runner import AnalysisRunner
+            runner = AnalysisRunner(report_folder=app.config['REPORT_FOLDER'])
+        except Exception:
+            runner = None
+    return runner
+
+# Instantiate a runner on module import so startup and test code can access it,
+# while get_runner() still preserves the lazy-loading semantics for route handlers.
+runner = get_runner()
 
 db.init_app(app)
 bcrypt.init_app(app)
@@ -126,16 +340,18 @@ def _get_df(report_id: str, x_col: str = None, dataset_path: str = None):
                     df = pd.read_json(dataset_path, lines=True)
                 except Exception:
                     df = pd.read_json(dataset_path)
-            print(f"[_get_df] LOADED from provided path -> {os.path.basename(dataset_path)} shape={df.shape}")
+            _log.debug(f"[_get_df] LOADED from provided path -> {os.path.basename(dataset_path)} shape={df.shape}")
             _df_cache[report_id] = df
             return df, None
         except Exception as exc:
-            print(f"[_get_df] Failed to load from provided path {dataset_path}: {exc}")
+            _log.warning(f"[_get_df] Failed to load from provided path {dataset_path}: {exc}")
 
-    import glob
-    csv_candidates = glob.glob(os.path.join(UPLOAD_FOLDER, '*.csv'))
-    json_candidates = glob.glob(os.path.join(UPLOAD_FOLDER, '*.json'))
-    all_candidates = csv_candidates + json_candidates
+    # Only the current user's own uploads: the folder is shared by everyone.
+    all_candidates = [
+        d.upload_path for d in Dataset.query.filter_by(user_id=current_user.id)
+        if d.upload_path and os.path.exists(d.upload_path)
+        and d.upload_path.endswith(('.csv', '.json'))
+    ]
 
     # If dataset_path is missing but we have a filename, try to find it in uploads
     if dataset_path:
@@ -150,14 +366,14 @@ def _get_df(report_id: str, x_col: str = None, dataset_path: str = None):
                             df = pd.read_json(cand, lines=True)
                         except Exception:
                             df = pd.read_json(cand)
-                    print(f"[_get_df] RECOVERED by filename -> {os.path.basename(cand)} shape={df.shape}")
+                    _log.debug(f"[_get_df] RECOVERED by filename -> {os.path.basename(cand)} shape={df.shape}")
                     _df_cache[report_id] = df
                     return df, None
                 except Exception:
                     continue
 
-    print(f"\n[_get_df] report_id={repr(report_id)}  x_col hint={repr(x_col)}")
-    print(f"[_get_df] Candidates in folder: {[os.path.basename(p) for p in all_candidates]}")
+    _log.debug(f"\n[_get_df] report_id={repr(report_id)}  x_col hint={repr(x_col)}")
+    _log.debug(f"[_get_df] Candidates in folder: {[os.path.basename(p) for p in all_candidates]}")
 
     if not all_candidates:
         return None, (
@@ -179,14 +395,14 @@ def _get_df(report_id: str, x_col: str = None, dataset_path: str = None):
                         df = pd.read_csv(path)
                     else:
                         df = pd.read_json(path, lines=True)
-                    print(f"[_get_df] MATCHED '{x_col}' -> {os.path.basename(path)}  "
+                    _log.debug(f"[_get_df] MATCHED '{x_col}' -> {os.path.basename(path)}  "
                           f"shape={df.shape}  cols={headers[:6]}")
                     _df_cache[report_id] = df
                     return df, None
             except Exception as exc:
-                print(f"[_get_df] header-read failed for {path}: {exc}")
+                _log.warning(f"[_get_df] header-read failed for {path}: {exc}")
 
-        print(f"[_get_df] Column '{x_col}' not found in any dataset — using fallback")
+        _log.warning(f"[_get_df] Column '{x_col}' not found in any dataset — using fallback")
 
     # ── Pass 2: largest file fallback ─────────────────────────────────
     try:
@@ -195,7 +411,7 @@ def _get_df(report_id: str, x_col: str = None, dataset_path: str = None):
             df = pd.read_csv(best_path)
         else:
             df = pd.read_json(best_path, lines=True)
-        print(f"[_get_df] FALLBACK -> {os.path.basename(best_path)}  shape={df.shape}")
+        _log.debug(f"[_get_df] FALLBACK -> {os.path.basename(best_path)}  shape={df.shape}")
         _df_cache[report_id] = df
         return df, None
     except Exception as exc:
@@ -233,12 +449,15 @@ def create_dataset_record(user, original_name, stored_name, filepath):
 def register_analysis(report_id, user, config=None):
     analysis = Analysis.query.filter_by(report_id=report_id, user_id=user.id).first()
     if not analysis:
+        analysis_config = session.get('analysis_config') or config
+        if session.get('dataset_id'):
+            analysis_config = {**(analysis_config or {}), 'dataset_id': session['dataset_id']}
         analysis = Analysis(
             user_id=user.id,
-            dataset_name=session.get('filename', 'Unknown dataset'),
+            dataset_name=session.get('display_filename') or session.get('filename', 'Unknown dataset'),
             report_id=report_id,
             status='COMPLETED',
-            config=session.get('analysis_config') or config,
+            config=analysis_config,
             completed_at=datetime.utcnow()
         )
         db.session.add(analysis)
@@ -251,12 +470,27 @@ def register_analysis(report_id, user, config=None):
     return analysis
 
 
+def _runs_for_current_user(analysis_runner):
+    return getattr(analysis_runner, 'owner_id', None) == current_user.id
+
+
+def _dataset_for_report(report, dataset_name):
+    """The exact upload a report used; falls back to the newest of that name."""
+    config = (report.analysis.config if report.analysis else None) or {}
+    query = Dataset.query.filter_by(user_id=report.user_id)
+    if config.get('dataset_id'):
+        dataset = query.filter_by(id=config['dataset_id']).first()
+        if dataset:
+            return dataset
+    return query.filter_by(original_name=dataset_name).order_by(Dataset.uploaded_at.desc()).first()
+
+
 def register_report(report_id, user, analysis):
     report = Report.query.filter_by(report_id=report_id, user_id=user.id).first()
     if report:
         return report
 
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
+    filepath = storage.report_json_path(report_id)
     size_bytes = os.path.getsize(filepath) if os.path.exists(filepath) else 0
     report = Report(
         user_id=user.id,
@@ -285,6 +519,48 @@ def load_user(user_id):
 def unauthorized():
     flash('Please log in to access this page.', 'warning')
     return redirect(url_for('login'))
+
+
+def _friendly(context, exc):
+    """Log the real error and return text that is safe to show a user."""
+    _report_lifecycle_logger.error('%s: %s\n%s', context, exc, traceback.format_exc())
+    return f'{context}. Please check the file and try again.'
+
+
+def _describe_upload_error(exc):
+    if pd is not None and isinstance(exc, pd.errors.EmptyDataError):
+        return 'The file is empty.'
+    if pd is not None and isinstance(exc, pd.errors.ParserError):
+        return 'The file could not be read as a table. Check that it is a valid CSV.'
+    if isinstance(exc, UnicodeDecodeError):
+        return 'The file is not UTF-8 text. Save it as UTF-8 CSV and try again.'
+    if isinstance(exc, ValueError) and 'json' in str(exc).lower():
+        return 'The file is not valid JSON Lines (one JSON object per line).'
+    return _friendly('The file could not be uploaded', exc)
+
+
+@app.errorhandler(404)
+def page_not_found(error):
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'Not found'}), 404
+    return render_template('error.html', code=404,
+                           message='That page does not exist.'), 404
+
+
+@app.errorhandler(500)
+def internal_error(error):
+    original = getattr(error, 'original_exception', None) or error
+    _report_lifecycle_logger.error('UNHANDLED_ERROR path=%s error=%r', request.path, original)
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'Something went wrong on our side.'}), 500
+    return render_template('error.html', code=500,
+                           message='Something went wrong on our side. The details were logged.'), 500
+
+
+@app.errorhandler(413)
+def upload_too_large(error):
+    limit_mb = (app.config.get('MAX_CONTENT_LENGTH') or MAX_WEB_UPLOAD_BYTES) // (1024 * 1024)
+    return render_template('too_large.html', limit_mb=limit_mb), 413
 
 
 @app.errorhandler(401)
@@ -1031,7 +1307,6 @@ def admin_settings():
     settings = {s.key: s.value for s in settings_q}
     return render_template('admin_settings.html', settings=settings)
 
-
 @app.route('/upload', methods=['POST'])
 @login_required
 def upload_file():
@@ -1045,28 +1320,84 @@ def upload_file():
         return redirect(url_for('index'))
 
     if file and allowed_file(file.filename):
-        filename = secure_filename(file.filename)
+        filename = storage.unique_upload_name(file.filename)
         filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
 
         try:
             file.save(filepath)
             if filename.endswith('.csv'):
-                pd.read_csv(filepath, nrows=1)
-            elif filename.endswith('.json'):
-                pd.read_json(filepath, lines=True, nrows=1)
+                preview = pd.read_csv(filepath, nrows=5)
+            else:
+                preview = pd.read_json(filepath, lines=True, nrows=5)
+            if preview.empty or len(preview.columns) < 2:
+                raise ValueError('needs at least two columns and one row')
 
             create_dataset_record(current_user, file.filename, filename, filepath)
             session['filename'] = filename
+            session['display_filename'] = file.filename
             session['dataset_id'] = Dataset.query.filter_by(user_id=current_user.id, stored_name=filename).order_by(Dataset.uploaded_at.desc()).first().id
             return redirect(url_for('configure_schema'))
         except Exception as e:
             if os.path.exists(filepath):
                 os.remove(filepath)
-            flash(f'Upload failure: {str(e)}', 'danger')
+            if isinstance(e, ValueError) and 'needs at least' in str(e):
+                message = 'The file needs at least two columns and one row of data.'
+            else:
+                message = _describe_upload_error(e)
+            flash(message, 'danger')
             return redirect(url_for('index'))
 
     flash('Invalid file type. Please upload a CSV or JSON file.', 'danger')
     return redirect(url_for('index'))
+
+
+# ============================================================
+# NEW ROUTE — Model upload (.pkl / .joblib)
+# Placed here, right after upload_file(), following the same
+# structure and error-handling pattern as the dataset upload.
+# ============================================================
+@app.route('/upload-model', methods=['POST'])
+@login_required
+def upload_model():
+    if not storage.is_desktop_mode():
+        flash(MODEL_UPLOAD_UNAVAILABLE, 'warning')
+        return redirect(url_for('index'))
+
+    if 'model_file' not in request.files:
+        flash('No file part', 'warning')
+        return redirect(url_for('index'))
+
+    file = request.files['model_file']
+    if file.filename == '':
+        flash('No selected file', 'warning')
+        return redirect(url_for('index'))
+
+    if file and (file.filename.endswith('.pkl') or file.filename.endswith('.joblib')):
+        filename = storage.unique_upload_name(file.filename)
+        filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+
+        try:
+            file.save(filepath)
+
+            # Sanity-check: make sure the file actually loads before trusting it
+            import joblib
+            joblib.load(filepath)
+
+            session['model_filename'] = filename
+            session['model_display_name'] = file.filename
+            flash('Model uploaded successfully!', 'success')
+            return redirect(url_for('index'))
+        except Exception as e:
+            if os.path.exists(filepath):
+                os.remove(filepath)
+            flash(_friendly('Model upload failed: the file is not a loadable scikit-learn model', e), 'danger')
+            return redirect(url_for('index'))
+
+    flash('Invalid file type. Please upload a .pkl or .joblib file.', 'danger')
+    return redirect(url_for('index'))
+# ============================================================
+# END NEW ROUTE
+# ============================================================
 
 
 @app.route('/configure')
@@ -1091,10 +1422,145 @@ def configure_schema():
             columns = []
     except Exception as e:
         traceback.print_exc()
-        flash(f'Error reading file headers: {str(e)}', 'danger')
+        flash(_friendly("The file's columns could not be read", e), 'danger')
         return redirect(url_for('index'))
 
-    return render_template('configure.html', columns=columns, filename=filename)
+    return render_template('configure.html', columns=columns,
+                           filename=session.get('display_filename', filename))
+
+
+@app.route('/configure-model')
+@login_required
+def configure_model_schema():
+    if not storage.is_desktop_mode():
+        session.pop('model_filename', None)
+        flash(MODEL_UPLOAD_UNAVAILABLE, 'warning')
+        return redirect(url_for('index'))
+
+    filename = session.get('filename')
+    model_filename = session.get('model_filename')
+    if not filename or not model_filename:
+        flash('Please upload both a dataset and a model first.', 'warning')
+        return redirect(url_for('index'))
+
+    filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+    model_path = os.path.join(app.config['UPLOAD_FOLDER'], model_filename)
+
+    try:
+        if filename.endswith('.csv'):
+            dataset_columns = pd.read_csv(filepath, nrows=1).columns.tolist()
+        else:
+            with open(filepath, 'r') as f:
+                data = json.loads(f.readline())
+                dataset_columns = list(data.keys()) if isinstance(data, dict) else []
+    except Exception as e:
+        flash(_friendly("The dataset's columns could not be read", e), 'danger')
+        return redirect(url_for('configure_schema'))
+
+    try:
+        from webapp.services.model_loader import load_model
+        model = load_model(model_path)
+    except Exception as e:
+        flash(_friendly('The model could not be loaded', e), 'danger')
+        return redirect(url_for('index'))
+
+    target_col = session.get('analysis_config', {}).get('target_col')
+    candidate_cols = [c for c in dataset_columns if c != target_col]
+
+    if hasattr(model, 'feature_names_in_'):
+        expected_features = list(model.feature_names_in_)
+        named = True
+    elif hasattr(model, 'n_features_in_'):
+        expected_features = [f"feature_{i+1}" for i in range(model.n_features_in_)]
+        named = False
+    else:
+        expected_features = candidate_cols
+        named = False
+
+    import difflib
+    suggested_mapping = {}
+    used = set()
+    for ef in expected_features:
+        match = None
+        if named:
+            for c in candidate_cols:
+                if c.lower() == ef.lower() and c not in used:
+                    match = c
+                    break
+            if not match:
+                close = difflib.get_close_matches(
+                    ef, [c for c in candidate_cols if c not in used], n=1, cutoff=0.6
+                )
+                if close:
+                    match = close[0]
+        suggested_mapping[ef] = match
+        if match:
+            used.add(match)
+
+    return render_template(
+        'configure_model.html',
+        expected_features=expected_features,
+        candidate_cols=candidate_cols,
+        suggested_mapping=suggested_mapping,
+        named=named,
+        model_filename=session.get('model_display_name', model_filename)
+    )
+
+
+@app.route('/save-model-mapping', methods=['POST'])
+@login_required
+def save_model_mapping():
+    if not storage.is_desktop_mode():
+        session.pop('model_filename', None)
+        flash(MODEL_UPLOAD_UNAVAILABLE, 'warning')
+        return redirect(url_for('index'))
+
+    filename = session.get('filename')
+    model_filename = session.get('model_filename')
+    if not filename or not model_filename:
+        flash('Session expired. Please upload again.', 'warning')
+        return redirect(url_for('index'))
+
+    mapping_fields = {
+        key: value for key, value in request.form.items()
+        if key.startswith('map__')
+    }
+    missing_features = [
+        key[len('map__'):] for key, value in mapping_fields.items()
+        if not value
+    ]
+    if not mapping_fields or missing_features:
+        flash('Please map every feature before running the analysis.', 'warning')
+        return redirect(url_for('configure_model_schema'))
+
+    feature_mapping = {
+        key[len('map__'):]: value for key, value in mapping_fields.items()
+    }
+
+    session['feature_mapping'] = feature_mapping
+    session['feature_mapping_key'] = f"{model_filename}::{filename}"
+
+    filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+    model_path = os.path.join(app.config['UPLOAD_FOLDER'], model_filename)
+
+    try:
+        r = get_runner()
+        if r is None:
+            flash('Analysis runner not available in this environment.', 'warning')
+            return redirect(url_for('configure_schema'))
+        r.audience = session.get('selected_audience', 'ml_engineer')
+        r.run(
+            filepath,
+            session['analysis_config'],
+            model_path=model_path,
+            feature_mapping=feature_mapping,
+            owner_id=current_user.id
+        )
+        return redirect(url_for('analysis_progress'))
+    except Exception as e:
+        traceback.print_exc()
+        flash(_friendly('The analysis could not start', e), 'danger')
+        return redirect(url_for('configure_schema'))
 
 
 @app.route('/run_analysis', methods=['POST'])
@@ -1120,6 +1586,17 @@ def run_analysis():
             return redirect(url_for('index'))
 
         filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+        try:
+            if filename.endswith('.csv'):
+                columns = pd.read_csv(filepath, nrows=0).columns.tolist()
+            else:
+                columns = pd.read_json(filepath, lines=True, nrows=1).columns.tolist()
+        except Exception:
+            columns = None
+        missing = [c for c in (target_col, pred_col, sensitive_col, time_col) if c and columns is not None and c not in columns]
+        if missing:
+            flash(f"These columns are not in the file: {', '.join(missing)}.", 'warning')
+            return redirect(url_for('configure_schema'))
         session['analysis_config'] = {
             'target_col': target_col,
             'pred_col': pred_col,
@@ -1129,14 +1606,38 @@ def run_analysis():
         }
 
         try:
-            runner.audience = session.get(
-                'selected_audience', 'ml_engineer'
-            )
-            runner.run(filepath, session['analysis_config'])
+            r = get_runner()
+            if r is None:
+                flash('Analysis runner not available in this environment.', 'warning')
+                return redirect(url_for('configure_schema'))
+            r.audience = session.get('selected_audience', 'ml_engineer')
+
+            model_path = None
+            model_filename = session.get('model_filename') if storage.is_desktop_mode() else None
+            if model_filename:
+                model_path = os.path.join(app.config['UPLOAD_FOLDER'], model_filename)
+
+                # A model is attached — route through feature mapping first,
+                # unless this exact model+dataset pair was already mapped.
+                mapping_key = f"{model_filename}::{filename}"
+                if session.get('feature_mapping_key') != mapping_key:
+                    return redirect(url_for('configure_model_schema'))
+
+                r.run(
+                    filepath,
+                    session['analysis_config'],
+                    model_path=model_path,
+                    feature_mapping=session.get('feature_mapping'),
+                    owner_id=current_user.id
+                )
+            else:
+                r.run(filepath, session['analysis_config'], model_path=model_path,
+                      owner_id=current_user.id)
+
             return redirect(url_for('analysis_progress'))
         except Exception as e:
             traceback.print_exc()
-            flash(f'Analysis failed to start: {str(e)}', 'danger')
+            flash(_friendly('The analysis could not start', e), 'danger')
             return redirect(url_for('configure_schema'))
     except Exception as e:
         traceback.print_exc()
@@ -1147,7 +1648,8 @@ def run_analysis():
 @login_required
 def analysis_progress():
     try:
-        if runner.status == 'idle':
+        r = get_runner()
+        if r is None or r.status == 'idle':
             return redirect(url_for('index'))
         return render_template('analysis_running.html')
     except Exception:
@@ -1159,19 +1661,45 @@ def analysis_progress():
 @login_required
 def analysis_status():
     try:
+        r = get_runner()
+        if r is not None and r.status != 'idle' and not _runs_for_current_user(r):
+            return jsonify({'status': 'idle', 'progress': 0, 'logs': [], 'error': None, 'report_id': None})
+        if r is None:
+            return jsonify({'status': 'unavailable', 'progress': 0, 'logs': [], 'error': 'runner unavailable', 'report_id': None})
         report_id = None
-        if runner.report_path:
-            report_id = os.path.basename(runner.report_path).replace('.json', '')
+        if r.report_path:
+            report_id = os.path.basename(r.report_path).replace('.json', '')
+        if r.status == 'completed' and report_id:
+            redirect_url = url_for('view_dashboard', report_id=report_id)
+            _report_lifecycle_logger.info(
+                'REPORT_REDIRECT id=%s report_path=%s url=%s status=%s',
+                report_id, r.report_path, redirect_url, r.status
+            )
         return jsonify({
-            'status': runner.status,
-            'progress': runner.progress,
-            'logs': runner.logs,
-            'error': runner.error,
+            'status': r.status,
+            'progress': r.progress,
+            'logs': r.logs,
+            'error': ('The analysis could not finish. The details were logged.'
+                      if r.error and not app.debug else r.error),
             'report_id': report_id
         })
     except Exception:
         traceback.print_exc()
         raise
+
+
+@app.route('/reset-analysis')
+@login_required
+def reset_analysis():
+    r = get_runner()
+    if r:
+        r.status = 'idle'
+        r.progress = 0
+        r.logs = []
+        r.error = None
+        r.report_path = None
+    flash('Analysis runner reset. You can start a new analysis.', 'info')
+    return redirect(url_for('index'))
 
 
 @app.route('/set-audience', methods=['POST'])
@@ -1185,18 +1713,25 @@ def set_audience():
         return jsonify({'success': True, 'audience': audience})
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': _friendly('The request failed', e)}), 500
 
 
 @app.route('/analysis-results')
 @login_required
 def analysis_results():
     try:
-        if runner.status != 'completed':
+        if runner.status != 'completed' or not _runs_for_current_user(runner):
             return redirect(url_for('analysis_progress'))
 
         report_id = os.path.basename(runner.report_path).replace('.json', '')
-        return redirect(url_for('view_dashboard', report_id=report_id))
+        redirect_url = url_for('view_dashboard', report_id=report_id)
+        _report_lifecycle_logger.info(
+            'REPORT_REDIRECT id=%s report_path=%s url=%s cwd=%s frozen=%s '
+            'localappdata=%s configured_reports_dir=%s',
+            report_id, runner.report_path, redirect_url, os.getcwd(),
+            getattr(sys, 'frozen', False), os.environ.get('LOCALAPPDATA'), REPORT_FOLDER
+        )
+        return redirect(redirect_url)
     except Exception:
         traceback.print_exc()
         raise
@@ -1205,14 +1740,24 @@ def analysis_results():
 @app.route('/dashboard/<report_id>')
 @login_required
 def view_dashboard(report_id):
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
+    filepath = storage.report_json_path(report_id)
+    _report_lifecycle_logger.info(
+        'REPORT_LOOKUP requested_id=%s lookup_path=%s exists=%s cwd=%s frozen=%s '
+        'localappdata=%s configured_reports_dir=%s',
+        report_id, filepath, os.path.exists(filepath), os.getcwd(),
+        getattr(sys, 'frozen', False), os.environ.get('LOCALAPPDATA'), REPORT_FOLDER
+    )
     if not os.path.exists(filepath):
         flash('Report not found.', 'warning')
         return redirect(url_for('index'))
 
     report = Report.query.filter_by(report_id=report_id, user_id=current_user.id).first()
     if report is None:
-        if 'filename' not in session:
+        # Only the user whose run produced this report may claim it.
+        r = get_runner()
+        claimable = (r is not None and r.report_path and _runs_for_current_user(r)
+                     and os.path.basename(r.report_path) == f'{report_id}.json')
+        if not claimable or 'filename' not in session:
             flash('Report not found in your workspace.', 'warning')
             return redirect(url_for('saved_reports'))
 
@@ -1222,21 +1767,107 @@ def view_dashboard(report_id):
     with open(filepath, 'r') as f:
         data = json.load(f)
 
+    # ── Unwrap ReportEngine "sections" wrapper if present ──────────────
+    # ReportEngine.save_json() nests all module outputs under "sections".
+    # view_dashboard expects flat top-level keys. Unwrap if needed.
+    if 'sections' in data and isinstance(data.get('sections'), dict):
+        sections_data = data.pop('sections')
+        for k, v in sections_data.items():
+            if k not in data:
+                data[k] = v
+
     # Detect Phase 4 reports and redirect to the specialized phase4 viewer
-    if data.get('results', {}).get('module'):
+    if storage.is_analysis_report(data):
         return redirect(url_for('phase4.view_report', report_id=report_id))
 
     data.setdefault('calibration', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
-    data.setdefault('fairness', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
+    _raw_fairness = data.get('fairness', {})
+    if _raw_fairness and 'per_axis' in _raw_fairness:
+        _per_axis = _raw_fairness.get('per_axis', {})
+        _dp_gaps = []
+        _groups = []
+        for _axis, _axis_data in _per_axis.items():
+            _groups.append(_axis)
+            _dp = _axis_data.get('demographic_parity', {})
+            _dp_gaps.append(_dp.get('max_difference', 0.0))
+        _max_disparity = max(_dp_gaps) if _dp_gaps else 0.0
+        data['fairness'] = {
+            'status':   _raw_fairness.get('severity', 'LOW'),
+            'severity': _raw_fairness.get('severity', 'LOW'),
+            'findings': {
+                'disparity_ratio': round(_max_disparity, 3),
+                'max_disparity':   round(_max_disparity, 3),
+                'groups':          _groups,
+                'violations':      _raw_fairness.get('violations', []),
+                'per_axis':        _per_axis,
+            }
+        }
+    else:
+        data.setdefault('fairness', {
+            'status':   'INSUFFICIENT_DATA',
+            'severity': 'NONE',
+            'findings': {
+                'disparity_ratio': None,
+                'max_disparity':   None,
+                'groups':          [],
+                'violations':      [],
+            }
+        })
     data.setdefault('drift', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
     data.setdefault('label_noise', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
     data.setdefault('leakage', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
     data.setdefault('missing_data', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
     data.setdefault('root_cause', {'health_status': 'Unknown', 'confidence': 0, 'root_causes': [], 'recommended_actions': []})
-    data.setdefault('ai_investigator', {'risk_level': 'UNKNOWN', 'executive_summary': '', 'investigation_findings': '', 'impact_assessment': '', 'confidence_explanation': '', 'recommended_actions': [], 'technical_notes': ''})
+    # If ai_investigator exists but has empty fields, try to populate from
+    # ai_investigator_by_audience (which may have been generated instead)
+    existing_ai = data.get('ai_investigator', {})
+    if not existing_ai.get('executive_summary'):
+        ai_by_aud = data.get('ai_investigator_by_audience', {})
+        if ai_by_aud:
+            # Use first available audience report as fallback
+            fallback_audience = (
+                data.get('selected_audience') or
+                session.get('selected_audience') or
+                'ML Engineer'
+            )
+            fallback_ai = ai_by_aud.get(fallback_audience) or next(iter(ai_by_aud.values()), {})
+            if fallback_ai.get('executive_summary'):
+                # Merge fallback into ai_investigator
+                for field in ['executive_summary', 'investigation_findings',
+                               'impact_assessment', 'confidence_explanation',
+                               'recommended_actions', 'technical_notes', 'risk_level']:
+                    if not existing_ai.get(field) and fallback_ai.get(field):
+                        existing_ai[field] = fallback_ai[field]
+                data['ai_investigator'] = existing_ai
+
+    data.setdefault('ai_investigator', {
+        'risk_level': 'UNKNOWN',
+        'executive_summary': '',
+        'investigation_findings': '',
+        'impact_assessment': '',
+        'confidence_explanation': '',
+        'recommended_actions': [],
+        'technical_notes': ''
+    })
+    # If audience_reports is empty but ai_investigator_by_audience exists,
+    # mirror it into audience_reports so the JS switcher works
+    if not data.get('audience_reports') and data.get('ai_investigator_by_audience'):
+        # Normalize keys: strip extra whitespace, preserve original too
+        raw_aud = data['ai_investigator_by_audience']
+        normalized = {}
+        for k, v in raw_aud.items():
+            normalized[k] = v
+            normalized[k.strip()] = v  # whitespace-safe copy
+        data['audience_reports'] = normalized
     data.setdefault('audience_reports', {})
 
-    filename = session.get('filename', report.filename if report else 'Unknown')
+    if isinstance(data.get('root_cause'), dict):
+        data['root_cause']['recommended_actions'] = _normalize_recommended_actions(
+            data['root_cause'].get('recommended_actions', [])
+        )
+
+    filename = session.get('display_filename') or session.get(
+        'filename', report.filename if report else 'Unknown')
     severities = [
         data.get('calibration', {}).get('severity', 'NONE'),
         data.get('fairness', {}).get('severity', 'NONE') if data.get('fairness') else 'NONE',
@@ -1247,25 +1878,50 @@ def view_dashboard(report_id):
     ]
     severities = [s.upper() if s else 'NONE' for s in severities]
 
-    critical_count = severities.count('CRITICAL') + severities.count('HIGH')
-    alerts_count = severities.count('MEDIUM') + severities.count('LOW')
-    if critical_count > 0:
-        risk_level = 'HIGH'
-    elif severities.count('MEDIUM') > 0:
-        risk_level = 'MEDIUM'
+    # Initialize variables before conditional logic
+    critical_count = 0
+    alerts_count = 0
+    risk_level = "STABLE"
+
+    # Use canonical status from RiskScorer (single source of truth)
+    # RiskScorer level is stored in data['root_cause']['metadata']['risk']['level']
+    canonical_status = data.get('root_cause', {}).get('metadata', {}).get('risk', {}).get('level')
+    if canonical_status:
+        risk_level = canonical_status
     else:
-        risk_level = 'LOW'
+        # Fallback to legacy calculation if RiskScorer data not available
+        critical_count = severities.count('CRITICAL') + severities.count('HIGH')
+        alerts_count = severities.count('MEDIUM') + severities.count('LOW')
+        if critical_count > 0:
+            risk_level = 'HIGH'
+        elif severities.count('MEDIUM') > 0:
+            risk_level = 'MEDIUM'
+        else:
+            risk_level = 'LOW'
 
     charts = {}
     cal_data = data.get('calibration', {})
     confidences = []
     accuracies = []
     if 'findings' in cal_data:
-        confidences = cal_data['findings'].get('confidences', [])
-        accuracies = cal_data['findings'].get('accuracies', [])
+        findings_block = cal_data['findings']
+        # Try direct keys first, then nested curve fallback
+        confidences = (
+            findings_block.get('confidences') or
+            findings_block.get('curve', {}).get('mean_predicted') or
+            cal_data.get('curve', {}).get('mean_predicted', [])
+        )
+        accuracies = (
+            findings_block.get('accuracies') or
+            findings_block.get('curve', {}).get('fraction_pos') or
+            cal_data.get('curve', {}).get('fraction_pos', [])
+        )
     elif 'curve' in cal_data:
         confidences = cal_data['curve'].get('mean_predicted', [])
-        accuracies = cal_data['curve'].get('fraction_pos', [])
+        accuracies  = cal_data['curve'].get('fraction_pos',   [])
+    else:
+        confidences = []
+        accuracies  = []
 
     if confidences and accuracies:
         fig_cal = go.Figure()
@@ -1273,7 +1929,7 @@ def view_dashboard(report_id):
             x=confidences,
             y=accuracies,
             name='Actual Accuracy',
-            marker_color='#6366f1',
+            marker_color=FEYNML_CHART_COLORS['primary'],
             hovertemplate="Confidence: %{x:.2f}<br>Accuracy: %{y:.2f}<extra></extra>"
         ))
         fig_cal.add_trace(go.Scatter(
@@ -1281,7 +1937,7 @@ def view_dashboard(report_id):
             y=[0, 1],
             mode='lines',
             name='Perfectly Calibrated',
-            line=dict(dash='dash', color='#94a3b8')
+            line=dict(dash='dash', color=FEYNML_CHART_COLORS['secondary'])
         ))
         fig_cal.update_layout(
             title='Reliability Diagram (Calibration)',
@@ -1308,11 +1964,11 @@ def view_dashboard(report_id):
         for f in drift_features:
             status = f.get('status', 'STABLE')
             if status == 'DRIFT':
-                colors.append('#ea580c')
+                colors.append(FEYNML_CHART_COLORS['critical'])
             elif status == 'WARN':
-                colors.append('#d97706')
+                colors.append(FEYNML_CHART_COLORS['critical'])
             else:
-                colors.append('#4f46e5')
+                colors.append(FEYNML_CHART_COLORS['primary'])
 
         fig_drift = go.Figure()
         fig_drift.add_trace(go.Bar(
@@ -1323,7 +1979,7 @@ def view_dashboard(report_id):
             customdata=list(zip(psis, [f.get('status', 'STABLE') for f in drift_features])),
             hovertemplate="<b>%{x}</b><br>KS: %{y:.3f}<br>PSI: %{customdata[0]:.3f}<br>Status: %{customdata[1]}<extra></extra>"
         ))
-        fig_drift.add_hline(y=0.2, line_dash='dash', line_color='#ef4444', annotation_text='Drift Threshold')
+        fig_drift.add_hline(y=0.2, line_dash='dash', line_color=FEYNML_CHART_COLORS['critical'], annotation_text='Drift Threshold')
         fig_drift.update_layout(
             title='Feature Drift Analysis',
             xaxis_title='Feature',
@@ -1350,7 +2006,7 @@ def view_dashboard(report_id):
             labels=['Clean Labels', 'Suspected Noise'],
             values=[clean, errors],
             hole=.4,
-            marker_colors=['#059669', '#991b1b'],
+            marker_colors=[FEYNML_CHART_COLORS['stable'], FEYNML_CHART_COLORS['critical']],
             textinfo='label+percent',
             hovertemplate="<b>%{label}</b><br>Count: %{value}<br>Percentage: %{percent}<extra></extra>"
         ))
@@ -1373,11 +2029,11 @@ def view_dashboard(report_id):
         colors = []
         for r in rates:
             if r >= 10:
-                colors.append('#991b1b')
+                colors.append(FEYNML_CHART_COLORS['critical'])
             elif r > 0:
-                colors.append('#d97706')
+                colors.append(FEYNML_CHART_COLORS['critical'])
             else:
-                colors.append('#059669')
+                colors.append(FEYNML_CHART_COLORS['stable'])
         fig_miss = go.Figure(go.Bar(
             y=features,
             x=rates,
@@ -1408,16 +2064,23 @@ def view_dashboard(report_id):
     except Exception:
         pass
 
-    return render_template('dashboard.html',
-                           data=data,
-                           report_id=report_id,
-                           filename=filename,
-                           risk_level=risk_level,
-                           critical_count=critical_count,
-                           alerts_count=alerts_count,
-                           charts=charts,
-                           selected_audience=selected_audience,
-                           why_risk=data.get('why_risk'))
+    return render_template(
+        'dashboard.html',
+        data=data,
+        report_id=report_id,
+        filename=filename,
+        risk_level=risk_level,
+        critical_count=critical_count,
+        alerts_count=alerts_count,
+        charts=charts,
+        selected_audience=selected_audience,
+        why_risk=data.get('why_risk'),
+
+        # Dashboard AI context
+        root_cause_data=data.get('root_cause', {}),
+        ai_investigator_data=data.get('ai_investigator', {}),
+        audience_reports=data.get('audience_reports', {})
+    )
 
 
 @app.route('/dashboard')
@@ -1436,11 +2099,17 @@ def reports_home():
 @login_required
 def view_report(report_id):
     report = Report.query.filter_by(report_id=report_id, user_id=current_user.id).first()
+    filepath = storage.report_json_path(report_id)
+    _report_lifecycle_logger.info(
+        'SAVED_REPORT_LOOKUP requested_id=%s lookup_path=%s exists=%s database_record=%s '
+        'cwd=%s frozen=%s localappdata=%s configured_reports_dir=%s',
+        report_id, filepath, os.path.exists(filepath), report is not None, os.getcwd(),
+        getattr(sys, 'frozen', False), os.environ.get('LOCALAPPDATA'), REPORT_FOLDER
+    )
     if not report:
         flash('Report not found in your workspace.', 'warning')
         return redirect(url_for('saved_reports'))
 
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
     if not os.path.exists(filepath):
         flash('Report artifact missing.', 'danger')
         return redirect(url_for('saved_reports'))
@@ -1448,8 +2117,42 @@ def view_report(report_id):
     with open(filepath, 'r') as f:
         data = json.load(f)
 
+    if storage.is_analysis_report(data):
+        return redirect(url_for('phase4.view_report', report_id=report_id))
+
     data.setdefault('calibration', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
-    data.setdefault('fairness', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
+    _raw_fairness = data.get('fairness', {})
+    if _raw_fairness and 'per_axis' in _raw_fairness:
+        _per_axis = _raw_fairness.get('per_axis', {})
+        _dp_gaps = []
+        _groups = []
+        for _axis, _axis_data in _per_axis.items():
+            _groups.append(_axis)
+            _dp = _axis_data.get('demographic_parity', {})
+            _dp_gaps.append(_dp.get('max_difference', 0.0))
+        _max_disparity = max(_dp_gaps) if _dp_gaps else 0.0
+        data['fairness'] = {
+            'status':   _raw_fairness.get('severity', 'LOW'),
+            'severity': _raw_fairness.get('severity', 'LOW'),
+            'findings': {
+                'disparity_ratio': round(_max_disparity, 3),
+                'max_disparity':   round(_max_disparity, 3),
+                'groups':          _groups,
+                'violations':      _raw_fairness.get('violations', []),
+                'per_axis':        _per_axis,
+            }
+        }
+    else:
+        data.setdefault('fairness', {
+            'status':   'INSUFFICIENT_DATA',
+            'severity': 'NONE',
+            'findings': {
+                'disparity_ratio': None,
+                'max_disparity':   None,
+                'groups':          [],
+                'violations':      [],
+            }
+        })
     data.setdefault('drift', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
     data.setdefault('label_noise', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
     data.setdefault('leakage', {'status': 'SKIPPED', 'severity': 'NONE', 'findings': {}})
@@ -1467,18 +2170,25 @@ def view_report(report_id):
         data.get('missing_data', {}).get('severity', 'NONE')
     ]
     severities = [s.upper() if s else 'NONE' for s in severities]
-    if 'CRITICAL' in severities or 'HIGH' in severities:
-        risk_level = 'HIGH'
-    elif 'MEDIUM' in severities:
-        risk_level = 'MEDIUM'
+
+    # Use canonical status from RiskScorer (single source of truth)
+    canonical_status = data.get('root_cause', {}).get('metadata', {}).get('risk', {}).get('level')
+    if canonical_status:
+        risk_level = canonical_status
     else:
-        risk_level = 'LOW'
+        # Fallback to legacy calculation if RiskScorer data not available
+        if 'CRITICAL' in severities or 'HIGH' in severities:
+            risk_level = 'HIGH'
+        elif 'MEDIUM' in severities:
+            risk_level = 'MEDIUM'
+        else:
+            risk_level = 'LOW'
 
     # Check for pre-generated charts in the report JSON
     charts = data.get('charts', {})
-    print(f"DEBUG: Found {len(charts)} pre-generated charts in report JSON.")
+    _log.debug(f"DEBUG: Found {len(charts)} pre-generated charts in report JSON.")
     if charts:
-        print(f"DEBUG: Chart keys: {list(charts.keys())}")
+        _log.debug(f"DEBUG: Chart keys: {list(charts.keys())}")
     
     # Extract suspicious samples for the table
     ln_findings = data.get('label_noise', {}).get('findings', {})
@@ -1491,11 +2201,24 @@ def view_report(report_id):
         confidences = []
         accuracies = []
         if 'findings' in cal_data:
-            confidences = cal_data['findings'].get('confidences', [])
-            accuracies = cal_data['findings'].get('accuracies', [])
+            findings_block = cal_data['findings']
+            # Try direct keys first, then nested curve fallback
+            confidences = (
+                findings_block.get('confidences') or
+                findings_block.get('curve', {}).get('mean_predicted') or
+                cal_data.get('curve', {}).get('mean_predicted', [])
+            )
+            accuracies = (
+                findings_block.get('accuracies') or
+                findings_block.get('curve', {}).get('fraction_pos') or
+                cal_data.get('curve', {}).get('fraction_pos', [])
+            )
         elif 'curve' in cal_data:
             confidences = cal_data['curve'].get('mean_predicted', [])
-            accuracies = cal_data['curve'].get('fraction_pos', [])
+            accuracies  = cal_data['curve'].get('fraction_pos',   [])
+        else:
+            confidences = []
+            accuracies  = []
         
         # Prediction Distribution - histogram
         if confidences:
@@ -1503,7 +2226,7 @@ def view_report(report_id):
             fig_pred_dist.add_trace(go.Histogram(
                 x=confidences,
                 name='Predicted Probabilities',
-                marker_color='#3b82f6',
+                marker_color=FEYNML_CHART_COLORS['primary'],
                 nbinsx=30,
                 opacity=0.7
             ))
@@ -1528,11 +2251,11 @@ def view_report(report_id):
                 x=confidences,
                 y=residuals,
                 mode='markers',
-                marker=dict(size=8, color='#f97316', opacity=0.6),
+                marker=dict(size=8, color=FEYNML_CHART_COLORS['critical'], opacity=0.6),
                 name='Residuals',
                 hovertemplate='Predicted: %{x:.2f}<br>Residual: %{y:.2f}<extra></extra>'
             ))
-            fig_residuals.add_hline(y=0, line_dash='dash', line_color='#64748b', annotation_text='Perfect Calibration')
+            fig_residuals.add_hline(y=0, line_dash='dash', line_color=FEYNML_CHART_COLORS['secondary'], annotation_text='Perfect Calibration')
             fig_residuals.update_layout(
                 title='Residuals Plot (Actual - Predicted)',
                 xaxis_title='Predicted Confidence',
@@ -1580,8 +2303,12 @@ def view_report(report_id):
             sorted_features = sorted(drift_features, key=lambda x: x.get('ks_stat', 0), reverse=True)
             ks_names = [f['feature'] for f in sorted_features]
             ks_stats = [f.get('ks_stat', 0) for f in sorted_features]
-            colors = ['#ea580c' if f.get('status') == 'DRIFT' else '#f59e0b' if f.get('status') == 'WARN' else '#10b981' 
-                    for f in sorted_features]
+            colors = [
+                FEYNML_CHART_COLORS['critical'] if f.get('status') == 'DRIFT'
+                else FEYNML_CHART_COLORS['high'] if f.get('status') == 'WARN'
+                else FEYNML_CHART_COLORS['stable']
+                for f in sorted_features
+            ]
             
             fig_ks = go.Figure(data=go.Bar(
                 y=ks_names,
@@ -1612,7 +2339,7 @@ def view_report(report_id):
             fig_noise_dist.add_trace(go.Histogram(
                 x=noise_scores,
                 name='Noise Scores',
-                marker_color='#10b981',
+                marker_color=FEYNML_CHART_COLORS['stable'],
                 nbinsx=30,
                 opacity=0.7
             ))
@@ -1642,7 +2369,7 @@ def view_report(report_id):
                 labels=['Clean', 'Noisy'],
                 values=[clean, errors],
                 hole=.4,
-                marker_colors=['#059669', '#991b1b'],
+                marker_colors=[FEYNML_CHART_COLORS['stable'], FEYNML_CHART_COLORS['critical']],
                 textinfo='label+percent',
                 hovertemplate="<b>%{label}</b><br>Count: %{value}<br>Percentage: %{percent}<extra></extra>"
             ))
@@ -1704,7 +2431,7 @@ def view_report(report_id):
             fig_leakage = go.Figure(data=go.Bar(
                 x=suspect_names,
                 y=suspect_scores,
-                marker_color='#f97316',
+                marker_color=FEYNML_CHART_COLORS['critical'],
                 text=[f'{v:.3f}' for v in suspect_scores],
                 textposition='auto',
                 hovertemplate='%{x}<br>Leakage Score: %{y:.4f}<extra></extra>'
@@ -1723,11 +2450,13 @@ def view_report(report_id):
         
         # Missing Data chart (existing)
         miss_findings = data.get('missing_data', {}).get('findings', {})
-        if miss_findings and 'missing_rates' in miss_findings:
-            m_rates = miss_findings['missing_rates']
+        if miss_findings and ('missingness_rates' in miss_findings
+                              or 'missing_rates' in miss_findings):
+            m_rates = (miss_findings.get('missingness_rates')
+                       or miss_findings.get('missing_rates', {}))
             features = list(m_rates.keys())
             rates = [v * 100 for v in m_rates.values()]
-            fig_miss = go.Figure(go.Bar(x=features, y=rates, marker_color='#64748b'))
+            fig_miss = go.Figure(go.Bar(x=features, y=rates, marker_color=FEYNML_CHART_COLORS['secondary']))
             fig_miss.update_layout(title='Missing Data (%)', xaxis_title='Feature', yaxis_title='Missing %', height=350, margin=dict(l=20, r=20, t=40, b=20), font=dict(color='white'))
             charts['missing_data'] = json.dumps(fig_miss, cls=plotly.utils.PlotlyJSONEncoder)
     
@@ -1744,7 +2473,7 @@ def visual_explorer(report_id):
         return redirect(url_for('saved_reports'))
 
     # Load report data
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
+    filepath = storage.report_json_path(report_id)
     if not os.path.exists(filepath):
         flash('Report artifact missing.', 'danger')
         return redirect(url_for('saved_reports'))
@@ -1764,7 +2493,7 @@ def visual_explorer(report_id):
         dataset_name = report_data.get('dataset', {}).get('name')
 
     if dataset_name:
-        dataset = Dataset.query.filter_by(user_id=current_user.id, original_name=dataset_name).order_by(Dataset.uploaded_at.desc()).first()
+        dataset = _dataset_for_report(report, dataset_name)
         if dataset and dataset.upload_path and os.path.exists(dataset.upload_path):
             dataset_path = dataset.upload_path
 
@@ -1788,10 +2517,10 @@ def visual_explorer(report_id):
                     'nunique': int(df[col].nunique(dropna=False))
                 }
         else:
-            print(f"Visual Explorer dataset not found for report_id={report_id}, err={err}")
+            _log.warning(f"Visual Explorer dataset not found for report_id={report_id}, err={err}")
             columns = []
     except Exception as e:
-        print(f"Error loading dataset for Visual Explorer: {str(e)}")
+        _log.warning(f"Error loading dataset for Visual Explorer: {str(e)}")
         columns = []
         column_meta = {}
 
@@ -1859,6 +2588,113 @@ def generate_chart_suggestions(report_data, columns):
     return suggestions[:3]  # Return top 3 suggestions
 
 
+def _save_report_visualization(report_id, user_id, chart_data, chart_title, chart_description=None):
+    """Persist a custom visualization snapshot into the report JSON."""
+    report = Report.query.filter_by(report_id=report_id, user_id=user_id).first()
+    if not report:
+        return None, ({'error': 'Report not found'}, 404)
+
+    filepath = storage.report_json_path(report_id)
+    if not os.path.exists(filepath):
+        return None, ({'error': 'Report artifact missing'}, 404)
+
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+    except Exception as exc:
+        return None, ({'error': f'Unable to read report artifact: {exc}'}, 500)
+
+    if not isinstance(payload, dict):
+        return None, ({'error': 'Invalid report payload'}, 500)
+
+    custom_visualizations = payload.setdefault('custom_visualizations', [])
+    if not isinstance(custom_visualizations, list):
+        custom_visualizations = []
+        payload['custom_visualizations'] = custom_visualizations
+
+    visualization = {
+        'id': uuid4().hex,
+        'title': chart_title or 'Untitled Visualization',
+        'description': chart_description or '',
+        'chart_json': chart_data,
+        'created_at': datetime.utcnow().isoformat()
+    }
+    custom_visualizations.append(visualization)
+
+    with open(filepath, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, indent=2, ensure_ascii=False)
+
+    report.size_bytes = os.path.getsize(filepath)
+    db.session.commit()
+    return visualization, None
+
+
+@app.route('/add_to_report', methods=['POST'])
+@app.route('/api/add-to-report', methods=['POST'])
+@login_required
+def add_to_report():
+    data = request.get_json(silent=True) or {}
+    report_id = str(data.get('report_id') or '').strip()
+    chart_data = data.get('chart_data') or data.get('chart_json')
+    chart_title = data.get('chart_title')
+    chart_description = data.get('chart_description')
+
+    if not report_id:
+        return jsonify({'error': 'report_id is required'}), 400
+    if not chart_data:
+        return jsonify({'error': 'chart_data is required'}), 400
+
+    visualization, error = _save_report_visualization(
+        report_id=report_id,
+        user_id=current_user.id,
+        chart_data=chart_data,
+        chart_title=chart_title,
+        chart_description=chart_description,
+    )
+    if error:
+        body, status = error
+        return jsonify(body), status
+
+    return jsonify({
+        'success': True,
+        'message': 'Visualization added to report',
+        'visualization': visualization
+    })
+
+
+@app.route('/api/save-visualization', methods=['POST'])
+@app.route('/save_visualization', methods=['POST'])
+@login_required
+def save_visualization():
+    data = request.get_json(silent=True) or {}
+    report_id = str(data.get('report_id') or '').strip()
+    chart_data = data.get('chart_data') or data.get('chart_json')
+    chart_title = data.get('chart_title')
+    chart_description = data.get('chart_description')
+
+    if not report_id:
+        return jsonify({'error': 'report_id is required'}), 400
+    if not chart_data:
+        return jsonify({'error': 'chart_data is required'}), 400
+
+    visualization, error = _save_report_visualization(
+        report_id=report_id,
+        user_id=current_user.id,
+        chart_data=chart_data,
+        chart_title=chart_title,
+        chart_description=chart_description,
+    )
+    if error:
+        body, status = error
+        return jsonify(body), status
+
+    return jsonify({
+        'success': True,
+        'message': 'Visualization saved',
+        'visualization': visualization
+    })
+
+
 @app.route('/generate_chart', methods=['POST'])
 @app.route('/api/generate-chart', methods=['POST'])
 @login_required
@@ -1866,19 +2702,19 @@ def generate_chart():
     """Generate a chart based on user selections"""
     try:
         data = request.get_json()
-        print("=== CHART REQUEST ===")
-        print("Full request data:", data)
-        print("chart_type raw:", repr(data.get('chart_type')))
-        print("x_col:", data.get('x_col') or data.get('x_axis'))
-        print("y_col:", data.get('y_col') or data.get('y_axis'))
-        print("====================")
+        _log.debug("=== CHART REQUEST ===")
+        _log.debug('%s %s', "Full request data:", data)
+        _log.debug('%s %s', "chart_type raw:", repr(data.get('chart_type')))
+        _log.debug('%s %s', "x_col:", data.get('x_col') or data.get('x_axis'))
+        _log.debug('%s %s', "y_col:", data.get('y_col') or data.get('y_axis'))
+        _log.debug("====================")
 
         report_id = str(data.get('report_id') or '').strip()
-        print('\n=== REPORT DEBUG ===')
-        print('Current User:', current_user.id)
-        print('Authenticated:', current_user.is_authenticated)
-        print('Report ID:', report_id)
-        print('====================\n')
+        _log.debug('\n=== REPORT DEBUG ===')
+        _log.debug('%s %s', 'Current User:', current_user.id)
+        _log.debug('%s %s', 'Authenticated:', current_user.is_authenticated)
+        _log.debug('%s %s', 'Report ID:', report_id)
+        _log.debug('====================\n')
         x_axis = data.get('x_axis')
         y_axis = data.get('y_axis')
         chart_type_raw = data.get('chart_type', 'scatter')
@@ -1892,14 +2728,14 @@ def generate_chart():
             'heatmap': 'Heatmap',
             'violin': 'Violin'
         }.get(chart_type, chart_type.title())
-        print("Normalized chart_type:", chart_type)
+        _log.debug('%s %s', "Normalized chart_type:", chart_type)
         color_by = data.get('color_by')
         show_legend = data.get('show_legend', True)
         filters = data.get('filters', [])
         
         # Verify report ownership
         report_lookup = Report.query.filter_by(report_id=report_id, user_id=current_user.id).first()
-        print('Report Lookup:', report_lookup)
+        _log.debug('%s %s', 'Report Lookup:', report_lookup)
         report = report_lookup
         if not report:
             return jsonify({
@@ -1918,7 +2754,7 @@ def generate_chart():
             dataset_name = report.analysis.dataset_name
 
         if not dataset_name:
-            report_json_path = os.path.join(REPORT_FOLDER, f"{report_id}.json")
+            report_json_path = storage.report_json_path(report_id)
             try:
                 if os.path.exists(report_json_path):
                     with open(report_json_path, 'r') as report_file:
@@ -1928,7 +2764,7 @@ def generate_chart():
                 dataset_name = None
 
         if dataset_name:
-            dataset = Dataset.query.filter_by(user_id=current_user.id, original_name=dataset_name).order_by(Dataset.uploaded_at.desc()).first()
+            dataset = _dataset_for_report(report, dataset_name)
             if dataset and dataset.upload_path and os.path.exists(dataset.upload_path):
                 dataset_path = dataset.upload_path
 
@@ -2091,11 +2927,11 @@ def generate_chart():
         if chart_type == 'bar':
             fig.update_xaxes(tickmode='auto', nticks=20)
 
-        print('Chart Type:', chart_type)
-        print('Rows:', len(df))
-        print('Columns:', list(df.columns))
-        print('X:', x_axis)
-        print('Y:', y_axis)
+        _log.debug('%s %s', 'Chart Type:', chart_type)
+        _log.debug('%s %s', 'Rows:', len(df))
+        _log.debug('%s %s', 'Columns:', list(df.columns))
+        _log.debug('%s %s', 'X:', x_axis)
+        _log.debug('%s %s', 'Y:', y_axis)
 
         chart_json = json.dumps(fig, cls=plotly.utils.PlotlyJSONEncoder)
         return jsonify({
@@ -2105,8 +2941,8 @@ def generate_chart():
         })
     
     except Exception as e:
-        print(f"Error generating chart: {str(e)}")
-        return jsonify({'error': str(e)}), 500
+        _log.warning(f"Error generating chart: {str(e)}")
+        return jsonify({'error': _friendly('The chart could not be generated', e)}), 500
 
 
 
@@ -2122,7 +2958,7 @@ def export_json(report_id):
         flash('Report not found in your workspace.', 'warning')
         return redirect(url_for('saved_reports'))
 
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
+    filepath = storage.report_json_path(report_id)
     if not os.path.exists(filepath):
         flash('Report artifact missing.', 'danger')
         return redirect(url_for('saved_reports'))
@@ -2138,13 +2974,17 @@ def export_csv(report_id):
         flash('Report not found in your workspace.', 'warning')
         return redirect(url_for('saved_reports'))
 
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
+    filepath = storage.report_json_path(report_id)
     if not os.path.exists(filepath):
         flash('Report artifact missing.', 'danger')
         return redirect(url_for('saved_reports'))
 
     with open(filepath, 'r') as f:
         data = json.load(f)
+
+    if storage.is_analysis_report(data):
+        flash('This export is not available for analysis reports.', 'info')
+        return redirect(url_for('phase4.view_report', report_id=report_id))
 
     calibration_ece = data.get('calibration', {}).get('ece', 0.0)
     fairness_sev = data.get('fairness', {}).get('severity', 'N/A')
@@ -2207,13 +3047,17 @@ def export_pdf(report_id):
         flash('Report not found in your workspace.', 'warning')
         return redirect(url_for('saved_reports'))
 
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
+    filepath = storage.report_json_path(report_id)
     if not os.path.exists(filepath):
         flash('Report artifact missing.', 'danger')
         return redirect(url_for('saved_reports'))
 
     with open(filepath, 'r') as f:
         data = json.load(f)
+
+    if storage.is_analysis_report(data):
+        flash('This export is not available for analysis reports.', 'info')
+        return redirect(url_for('phase4.view_report', report_id=report_id))
 
     severities = [
         data.get('calibration', {}).get('severity', 'NONE'),
@@ -2236,57 +3080,166 @@ def export_pdf(report_id):
     suspicious_samples = []
     
     try:
-        # Calibration: Prediction Distribution
+        import plotly.graph_objects as go
+        import plotly.io as pio
+
+        PRINT_LAYOUT = dict(
+            paper_bgcolor='#ffffff',
+            plot_bgcolor='#ffffff',
+            font=dict(color='#111111', family='Inter, Arial, sans-serif', size=11),
+            margin=dict(l=48, r=24, t=48, b=48),
+            xaxis=dict(gridcolor='#e2e8f0', linecolor='#cbd5e1', tickfont=dict(size=10)),
+            yaxis=dict(gridcolor='#e2e8f0', linecolor='#cbd5e1', tickfont=dict(size=10)),
+        )
+
+        def make_layout(title, xtitle='', ytitle='', **kwargs):
+            l = dict(**PRINT_LAYOUT)
+            l['title'] = dict(text=title, font=dict(size=13, color='#0f172a'), x=0)
+            if xtitle: l['xaxis'] = dict(**l['xaxis'], title=dict(text=xtitle, font=dict(size=11)))
+            if ytitle: l['yaxis'] = dict(**l['yaxis'], title=dict(text=ytitle, font=dict(size=11)))
+            l.update(kwargs)
+            return l
+
+        # ── Calibration: Prediction Distribution ──
         if data.get('calibration', {}).get('prediction_distribution'):
-            import plotly.graph_objects as go
             pred_dist_data = data['calibration']['prediction_distribution']
             charts['prediction_dist'] = go.Figure(
-                data=[go.Histogram(x=pred_dist_data)],
-                layout={'title': 'Prediction Distribution', 'xaxis_title': 'Predicted Probability', 'yaxis_title': 'Frequency'}
+                data=[go.Histogram(
+                    x=pred_dist_data,
+                    marker_color=FEYNML_CHART_COLORS['primary'],
+                    opacity=0.85,
+                    name='Score Distribution'
+                )],
+                layout=make_layout(
+                    'Prediction Score Distribution',
+                    xtitle='Predicted Probability',
+                    ytitle='Sample Count'
+                )
             ).to_json()
-        
-        # Calibration: Residuals
+
+        # ── Calibration: Residuals ──
         if data.get('calibration', {}).get('residuals'):
-            import plotly.graph_objects as go
             residuals = data['calibration']['residuals']
             charts['residuals'] = go.Figure(
-                data=[go.Scatter(y=residuals, mode='markers')],
-                layout={'title': 'Residuals', 'yaxis_title': 'Residual Value'}
+                data=[go.Scatter(
+                    y=residuals,
+                    mode='markers',
+                    marker=dict(color=FEYNML_CHART_COLORS['critical'], size=4, opacity=0.6),
+                    name='Residual'
+                )],
+                layout=make_layout(
+                    'Calibration Residuals',
+                    xtitle='Sample Index',
+                    ytitle='Residual Value (Predicted − Actual)'
+                )
             ).to_json()
-        
-        # Drift: PSI Heatmap
+
+        # ── Drift: PSI Bar Chart ──
         if data.get('drift', {}).get('findings', {}).get('psi_scores'):
-            import plotly.graph_objects as go
             psi_scores = data['drift']['findings']['psi_scores']
             features = list(psi_scores.keys())
-            psi_vals = list(psi_scores.values())
+            psi_vals  = list(psi_scores.values())
+            colors = [FEYNML_CHART_COLORS['critical'] if v > 0.25 else FEYNML_CHART_COLORS['critical'] if v > 0.1 else FEYNML_CHART_COLORS['stable']
+                      for v in psi_vals]
             charts['psi_heatmap'] = go.Figure(
-                data=[go.Bar(x=features, y=psi_vals)],
-                layout={'title': 'PSI Scores by Feature', 'xaxis_title': 'Feature', 'yaxis_title': 'PSI'}
+                data=[go.Bar(
+                    x=features, y=psi_vals,
+                    marker_color=colors,
+                    name='PSI',
+                    text=[f'{v:.3f}' for v in psi_vals],
+                    textposition='outside'
+                )],
+                layout=make_layout(
+                    'Population Stability Index (PSI) — Feature Drift Severity',
+                    xtitle='Feature',
+                    ytitle='PSI Score',
+                    shapes=[
+                        dict(type='line', y0=0.1, y1=0.1, x0=0, x1=1,
+                                xref='paper', line=dict(color=FEYNML_CHART_COLORS['critical'], dash='dash', width=1)),
+                            dict(type='line', y0=0.25, y1=0.25, x0=0, x1=1,
+                                xref='paper', line=dict(color=FEYNML_CHART_COLORS['critical'], dash='dash', width=1))
+                    ],
+                    annotations=[
+                            dict(x=1, y=0.1, xref='paper', text='Warn (0.1)',
+                                showarrow=False, font=dict(size=9, color=FEYNML_CHART_COLORS['critical']), xanchor='right'),
+                            dict(x=1, y=0.25, xref='paper', text='Critical (0.25)',
+                                showarrow=False, font=dict(size=9, color=FEYNML_CHART_COLORS['critical']), xanchor='right')
+                    ]
+                )
             ).to_json()
-        
-        # Noise: Noise Score Distribution
+
+        # ── Drift: KS Ranked ──
+        per_feature = data.get('drift', {}).get('findings', {}).get('per_feature', [])
+        if per_feature:
+            sorted_feats = sorted(
+                [f for f in per_feature if isinstance(f, dict) and f.get('ks_stat') is not None],
+                key=lambda x: x.get('ks_stat', 0), reverse=True
+            )[:20]
+            if sorted_feats:
+                feat_names = [f['feature'] for f in sorted_feats]
+                ks_vals    = [f.get('ks_stat', 0) for f in sorted_feats]
+                ks_colors  = [FEYNML_CHART_COLORS['critical'] if f.get('status') == 'DRIFT'
+                               else FEYNML_CHART_COLORS['critical'] if f.get('status') == 'WARN'
+                               else FEYNML_CHART_COLORS['stable'] for f in sorted_feats]
+                charts['ks_ranked'] = go.Figure(
+                    data=[go.Bar(
+                        x=ks_vals, y=feat_names,
+                        orientation='h',
+                        marker_color=ks_colors,
+                        name='KS Statistic',
+                        text=[f'{v:.3f}' for v in ks_vals],
+                        textposition='outside'
+                    )],
+                    layout=make_layout(
+                        'KS Statistic Ranking — Top Drifted Features',
+                        xtitle='KS Statistic (higher = more drift)',
+                        ytitle='Feature'
+                    )
+                ).to_json()
+
+        # ── Label Noise: Score Distribution ──
         if data.get('label_noise', {}).get('findings', {}).get('noise_scores'):
-            import plotly.graph_objects as go
             noise_scores = data['label_noise']['findings']['noise_scores']
             charts['noise_score_dist'] = go.Figure(
-                data=[go.Histogram(x=noise_scores, nbinsx=30)],
-                layout={'title': 'Noise Score Distribution', 'xaxis_title': 'Noise Score', 'yaxis_title': 'Count'}
+                data=[go.Histogram(
+                    x=noise_scores,
+                    nbinsx=30,
+                    marker_color=FEYNML_CHART_COLORS['primary'],
+                    opacity=0.85,
+                    name='Noise Score'
+                )],
+                layout=make_layout(
+                    'Label Noise Score Distribution',
+                    xtitle='Noise Score (0 = clean, 1 = likely mislabeled)',
+                    ytitle='Number of Samples'
+                )
             ).to_json()
-        
-        # Leakage: Leakage Scores
+
+        # ── Leakage: Score Bar Chart ──
         if data.get('leakage', {}).get('findings', {}).get('leakage_scores'):
-            import plotly.graph_objects as go
             leakage_scores = data['leakage']['findings']['leakage_scores']
             if isinstance(leakage_scores, dict):
-                features = list(leakage_scores.keys())[:20]
-                scores = list(leakage_scores.values())[:20]
+                sorted_lk = sorted(leakage_scores.items(), key=lambda x: x[1], reverse=True)[:20]
+                lk_feats  = [x[0] for x in sorted_lk]
+                lk_vals   = [x[1] for x in sorted_lk]
                 charts['leakage_scores'] = go.Figure(
-                    data=[go.Bar(x=features, y=scores)],
-                    layout={'title': 'Top Leakage Scores', 'xaxis_title': 'Feature', 'yaxis_title': 'Leakage Score'}
+                    data=[go.Bar(
+                        x=lk_feats, y=lk_vals,
+                        marker_color=FEYNML_CHART_COLORS['critical'],
+                        opacity=0.85,
+                        name='Leakage Score',
+                        text=[f'{v:.3f}' for v in lk_vals],
+                        textposition='outside'
+                    )],
+                    layout=make_layout(
+                        'Feature Leakage Score Ranking',
+                        xtitle='Feature',
+                        ytitle='Leakage Score (higher = higher risk)'
+                    )
                 ).to_json()
+
     except Exception as e:
-        print(f"Error generating charts for export: {str(e)}")
+        _log.warning(f"[PDF Export] Chart generation error: {str(e)}")
     
     # Extract suspicious samples from label_noise findings
     if data.get('label_noise', {}).get('findings', {}).get('noisy_instances'):
@@ -2344,9 +3297,12 @@ def delete_report(report_id):
         flash('Report not found in your workspace.', 'warning')
         return redirect(url_for('saved_reports'))
 
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
+    filepath = storage.report_json_path(report_id)
     if os.path.exists(filepath):
         os.remove(filepath)
+        html_copy = os.path.splitext(filepath)[0] + '.html'
+        if os.path.exists(html_copy):
+            os.remove(html_copy)
 
     db.session.delete(report)
     db.session.commit()
@@ -2606,4 +3562,4 @@ def settings():
 with app.app_context():
     db.create_all()
 if __name__ == '__main__':
-    app.run(debug=True, port=5000, use_reloader=True, reloader_options={"exclude_patterns": [".venv*"]})
+    app.run(debug=app.debug, port=5000, use_reloader=app.debug, reloader_options={"exclude_patterns": [".venv*"]})

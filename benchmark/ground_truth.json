@@ -1,0 +1,115 @@
+{
+  "note": "Hand-labelled bugs. dev = written alongside the rules; holdout = written after the rules were frozen and never used to change them.",
+  "projects": {
+    "buggy_project": {
+      "split": "dev",
+      "bugs": [
+        {
+          "rule_id": "R3",
+          "file": "features.py",
+          "line": 4,
+          "what": "target 'churned' in FEATURE_COLUMNS"
+        },
+        {
+          "rule_id": "R1",
+          "file": "train.py",
+          "line": 15,
+          "what": "scaler fitted on all rows before split"
+        },
+        {
+          "rule_id": "R7",
+          "file": "train.py",
+          "line": 19,
+          "what": "model saved without scaler"
+        },
+        {
+          "rule_id": "R2",
+          "file": "evaluate.py",
+          "line": 12,
+          "what": "scaler refit on the test set"
+        },
+        {
+          "rule_id": "R4",
+          "file": "serve/predict.py",
+          "line": 9,
+          "what": "serving predicts on unscaled input"
+        }
+      ]
+    },
+    "fixed_project": {
+      "split": "dev",
+      "bugs": []
+    },
+    "clean_project": {
+      "split": "dev",
+      "bugs": []
+    },
+    "holdout_notebook": {
+      "split": "holdout",
+      "bugs": [
+        {
+          "rule_id": "R1",
+          "file": "heart_model.ipynb",
+          "line": 14,
+          "what": "MinMaxScaler fitted on all rows before the split (cell 5)"
+        },
+        {
+          "rule_id": "R5",
+          "file": "heart_model.ipynb",
+          "line": 16,
+          "what": "split without random_state"
+        }
+      ]
+    },
+    "holdout_functions": {
+      "split": "holdout",
+      "bugs": [
+        {
+          "rule_id": "R1",
+          "file": "src/train_model.py",
+          "line": 13,
+          "what": "build_matrix fits scaler/encoder on the full table, then splits"
+        },
+        {
+          "rule_id": "R7",
+          "file": "src/train_model.py",
+          "line": 18,
+          "what": "regressor pickled without the fitted scaler/encoder"
+        },
+        {
+          "rule_id": "R4",
+          "file": "src/api.py",
+          "line": 11,
+          "what": "serving predicts on raw, unencoded input"
+        }
+      ]
+    },
+    "holdout_timeseries": {
+      "split": "holdout",
+      "bugs": [
+        {
+          "rule_id": "R5",
+          "file": "forecast_train.py",
+          "line": 10,
+          "what": "time-sorted sales split randomly"
+        },
+        {
+          "rule_id": "R2",
+          "file": "forecast_train.py",
+          "line": 14,
+          "what": "TargetEncoder refit on the validation set (uses validation labels)"
+        },
+        {
+          "rule_id": "R6",
+          "file": "requirements.txt",
+          "line": 1,
+          "what": "unpinned pandas/scikit-learn"
+        }
+      ]
+    },
+    "holdout_clean": {
+      "split": "holdout",
+      "bugs": []
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}File too large{% endblock %}
+{% block content %}
+<div class="container py-5 text-center">
+  <h2>That file is too large</h2>
+  <p class="text-muted">Uploads are limited to {{ limit_mb }} MB. Try a smaller sample of your data.</p>
+  <a class="btn btn-indigo" href="{{ url_for('index') }}">Back to upload</a>
+</div>
+{% endblock %}

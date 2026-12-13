@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Verify a fix{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <h2>Verify a fix <span class="badge bg-secondary fs-6">Desktop only</span></h2>
+  <p class="text-muted">FeynML copies your project to a temporary folder, runs your script {{ 2 }} times before and
+    {{ 2 }} times after applying your patch, and compares one metric. Your original folder is never modified.</p>
+  <div class="alert alert-light border small">Your script must write its metric as JSON to the file named by the
+    <code>FEYNML_METRICS_FILE</code> environment variable, for example:<br>
+    <code>json.dump({"test_auc": auc}, open(os.environ["FEYNML_METRICS_FILE"], "w"))</code></div>
+  {% for e in errors %}<div class="alert alert-danger">{{ e }}</div>{% endfor %}
+  <form method="post" action="{{ url_for('proof.confirm') }}" class="card card-body">
+    <div class="row g-3">
+      <div class="col-md-6"><label class="form-label">Project folder</label>
+        <input name="project_dir" class="form-control" value="{{ form.project_dir or '' }}" placeholder="C:\Users\me\churn-model" required /></div>
+      <div class="col-md-3"><label class="form-label">Script (inside the folder)</label>
+        <input name="script" class="form-control" value="{{ form.script or '' }}" placeholder="train.py" required /></div>
+      <div class="col-md-3"><label class="form-label">Arguments</label>
+        <input name="script_args" class="form-control" value="{{ form.script_args or '' }}" /></div>
+      <div class="col-md-4"><label class="form-label">Metric name</label>
+        <input name="metric" class="form-control" value="{{ form.metric or '' }}" placeholder="test_auc" required /></div>
+      <div class="col-md-4"><label class="form-label">Better when</label>
+        <select name="higher_is_better" class="form-select">
+          <option value="yes" {{ 'selected' if form.higher_is_better }}>higher</option>
+          <option value="no" {{ 'selected' if not form.higher_is_better }}>lower</option></select></div>
+      <div class="col-md-4"><label class="form-label">Python interpreter (optional)</label>
+        <input name="python" class="form-control" value="{{ form.python or '' }}" placeholder="auto-detect" /></div>
+      <div class="col-12"><label class="form-label">Patch (unified diff, e.g. output of <code>git diff</code>)</label>
+        <textarea name="diff" rows="10" class="form-control font-monospace" required>{{ form.diff or '' }}</textarea></div>
+    </div>
+    <input type="hidden" name="rule_id" value="{{ form.rule_id or '' }}" />
+    <button class="btn btn-indigo mt-3" type="submit">Review before running</button>
+  </form>
+</div>
+{% endblock %}

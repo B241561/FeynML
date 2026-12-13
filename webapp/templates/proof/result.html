@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Fix verification{% endblock %}
+{% block content %}
+{% set colors = {'verified': 'success', 'no change': 'secondary', 'worse': 'warning', 'inconclusive': 'info', 'failed': 'danger'} %}
+<div class="container py-4">
+  <h2>Verdict: <span class="badge bg-{{ colors[result.verdict] }}">{{ result.verdict }}</span></h2>
+  {% if result.note %}<div class="alert alert-info">{{ result.note }}</div>{% endif %}
+  <p class="text-muted">Metric <code>{{ result.metric }}</code> ({{ 'higher' if result.higher_is_better else 'lower' }} is better),
+    tolerance ±{{ result.tolerance }}. Changed: {{ result.changed_files|join(', ') }}.
+    Command: <code>{{ result.command|join(' ') }}</code></p>
+  <div id="proof-chart" style="height:340px"></div>
+  <table class="table table-sm mt-3"><thead><tr><th>Run</th><th>Value</th><th>Seconds</th><th>Problem</th></tr></thead><tbody>
+    {% for side in ['before', 'after'] %}{% for r in result[side] %}
+    <tr><td>{{ side }} #{{ loop.index }}</td><td>{{ r.value if r.value is not none else '—' }}</td><td>{{ r.seconds }}</td>
+      <td>{{ r.problem or '' }}{% if r.problem and r.stderr_tail %}<details><summary>stderr</summary><pre class="small">{{ r.stderr_tail }}</pre></details>{% endif %}</td></tr>
+    {% endfor %}{% endfor %}
+  </tbody></table>
+  <a class="btn btn-outline-secondary" href="{{ url_for('proof.verify_form') }}">Verify another fix</a>
+</div>
+<script id="proof-data" type="application/json">{{ {'before': result.before|map(attribute='value')|list, 'after': result.after|map(attribute='value')|list, 'metric': result.metric}|tojson }}</script>
+<script>
+(function () {
+  if (typeof Plotly === 'undefined') return;   // offline: the table above has the numbers
+  const d = JSON.parse(document.getElementById('proof-data').textContent);
+  const trace = (name, ys, color) => ({type: 'bar', name: name, marker: {color: color},
+    x: ys.map((_, i) => name + ' #' + (i + 1)), y: ys});
+  Plotly.newPlot('proof-chart', [trace('before', d.before, '#94a3b8'), trace('after', d.after, '#6366f1')],
+    {title: d.metric, margin: {t: 40}, showlegend: false, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)'},
+    {displayModeBar: false, responsive: true});
+})();
+</script>
+{% endblock %}

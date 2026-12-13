@@ -1,0 +1,4 @@
+# Desktop build only (not needed for the web deployment).
+-r requirements.txt
+pywebview
+pyinstaller

@@ -1,0 +1,8 @@
+<input type="hidden" name="project_dir" value="{{ form.project_dir }}" />
+<input type="hidden" name="script" value="{{ form.script }}" />
+<input type="hidden" name="script_args" value="{{ form.script_args }}" />
+<input type="hidden" name="metric" value="{{ form.metric }}" />
+<input type="hidden" name="higher_is_better" value="{{ 'yes' if form.higher_is_better else 'no' }}" />
+<input type="hidden" name="python" value="{{ form.python }}" />
+<input type="hidden" name="rule_id" value="{{ form.rule_id }}" />
+<textarea name="diff" class="d-none">{{ form.diff }}</textarea>

@@ -44,6 +44,25 @@ def permutation_importance_spike(model, X, y, feature_names=None, n_repeats=5):
     Detect leakage via permutation importance spikes.
     A 'spike' is defined as one feature having significantly higher importance than others.
     """
+    # Validate that model is a valid sklearn estimator
+    if model is None:
+        return {
+            "importances": {},
+            "top_feature": None,
+            "spike_ratio": 0.0,
+            "is_spike": False,
+            "error": "Model is None"
+        }
+    
+    if not hasattr(model, 'predict'):
+        return {
+            "importances": {},
+            "top_feature": None,
+            "spike_ratio": 0.0,
+            "is_spike": False,
+            "error": "Model does not have predict method"
+        }
+    
     if isinstance(X, pd.DataFrame):
         feature_names = X.columns.tolist()
         X_data = X
@@ -52,8 +71,18 @@ def permutation_importance_spike(model, X, y, feature_names=None, n_repeats=5):
         if feature_names is None:
             feature_names = [f"feat_{i}" for i in range(X.shape[1])]
 
-    r = permutation_importance(model, X_data, y, n_repeats=n_repeats, random_state=42)
-    importances = r.importances_mean
+    try:
+        r = permutation_importance(model, X_data, y, n_repeats=n_repeats, random_state=42)
+        importances = r.importances_mean
+    except Exception as e:
+        # If permutation importance fails (e.g., model not fitted), return error
+        return {
+            "importances": {},
+            "top_feature": None,
+            "spike_ratio": 0.0,
+            "is_spike": False,
+            "error": f"permutation_importance failed: {str(e)}"
+        }
     
     # Calculate spike score: ratio of top feature to mean of others
     sorted_idx = np.argsort(importances)[::-1]
@@ -101,23 +130,91 @@ def target_correlation_scan(X, y, feat_names=None):
     
     return correlations.to_dict()
 
-def leakage_score(X, y, model, feat_names=None):
+def _single_feature_scores(X, y, max_classes=20):
+    """Cross-validated AUC of a shallow tree per feature, mapped to 0-1.
+
+    Returns None for regression-like targets, where this check does not apply.
+    """
+    from sklearn.model_selection import StratifiedKFold, cross_val_predict
+    from sklearn.tree import DecisionTreeClassifier
+    from sklearn.metrics import roc_auc_score
+
+    y = np.asarray(y)
+    classes = np.unique(y)
+    if len(classes) < 2 or len(classes) > max_classes or len(y) < 20:
+        return None
+    X_arr = np.asarray(X.values if isinstance(X, pd.DataFrame) else X, dtype=float)
+    folds = StratifiedKFold(n_splits=min(5, int(np.min(np.bincount(np.searchsorted(classes, y))))),
+                            shuffle=True, random_state=42)
+    scores = []
+    for j in range(X_arr.shape[1]):
+        col = np.nan_to_num(X_arr[:, [j]])
+        try:
+            proba = cross_val_predict(DecisionTreeClassifier(max_depth=3, random_state=42),
+                                      col, y, cv=folds, method='predict_proba')
+            if len(classes) == 2:
+                auc = roc_auc_score(y, proba[:, 1])
+            else:
+                auc = roc_auc_score(y, proba, multi_class='ovr')
+        except Exception:
+            auc = 0.5
+        scores.append(float(max(0.0, (auc - 0.5) / 0.5)))
+    return scores
+
+
+def leakage_score(X, y, model, feat_names=None, n_repeats=5):
     """
     Compute per-feature leakage scores (0-1).
-    Aggregates MI and correlation.
+    Aggregates model importance, MI, and correlation.
     """
     mi = mutual_information_score(X, y, feat_names)
     corr = target_correlation_scan(X, y, feat_names)
-    
+
+    if isinstance(X, pd.DataFrame):
+        X_data = X
+    else:
+        X_data = X
+
+    # Prefer model-derived importance over correlation alone, because a true leakage
+    # feature will dominate the learned model while legitimate signal features may
+    # still correlate strongly with the target.
+    if model is not None and hasattr(model, "feature_importances_"):
+        importances = np.asarray(model.feature_importances_, dtype=float)
+    elif model is not None and hasattr(model, 'predict'):
+        try:
+            perm = permutation_importance(model, X_data, y, n_repeats=n_repeats, random_state=42)
+            importances = np.asarray(perm.importances_mean, dtype=float)
+        except Exception:
+            # If permutation importance fails, use correlation-based scores only
+            importances = np.zeros(len(feat_names) if feat_names else X.shape[1])
+    else:
+        # No model: score each feature by how well it predicts the target ON ITS
+        # OWN. A near-perfect single feature is the classic leakage signature;
+        # normalising importances by the maximum would flag every top feature.
+        single = _single_feature_scores(X_data, y)
+        if single is not None:
+            return {feat: single[i] for i, feat in enumerate(mi)}
+        importances = np.zeros(len(feat_names) if feat_names else X.shape[1])
+
+    max_imp = float(np.max(importances)) if importances.size > 0 else 0.0
+    if max_imp <= 0:
+        max_imp = 1e-9
+
     scores = {}
-    for feat in mi:
-        # Normalize MI (very rough normalization)
-        norm_mi = min(1.0, mi[feat] / 1.0)
-        c = corr.get(feat, 0)
-        
-        # Weighted average
-        scores[feat] = 0.7 * c + 0.3 * norm_mi
-        
+    mi_max = max(mi.values()) if mi else 1.0
+    mi_max = mi_max if mi_max > 0 else 1.0
+
+    for i, feat in enumerate(mi):
+        imp = float(importances[i]) / max_imp if i < len(importances) else 0.0
+        corr_val = abs(corr.get(feat, 0.0))
+        mi_norm = float(mi[feat]) / mi_max
+
+        # Emphasize features that dominate model importance; aggressively
+        # downweight correlated-but-non-dominant features so legitimate signal
+        # does not look like hard leakage.
+        score = 0.9 * (imp ** 4) + 0.05 * mi_norm + 0.05 * corr_val
+        scores[feat] = float(min(1.0, score))
+
     return scores
 
 def run_verification():

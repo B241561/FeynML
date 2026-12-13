@@ -23,6 +23,13 @@ import sys
 import os
 import numpy as np
 
+try:
+    import shap
+    SHAP_AVAILABLE = True
+except ImportError:
+    shap = None
+    SHAP_AVAILABLE = False
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _P3   = os.path.abspath(os.path.join(_HERE, "..", "..", "scratch", "phase3"))
 _BASE = os.path.abspath(os.path.join(_HERE, ".."))
@@ -106,7 +113,93 @@ class ExplainabilityEngine(BaseModule):
         super().__init__(verbose=verbose)
         self.method = method
 
-    # ── Main entry point ─────────────────────────────────────────────────────
+    # ── Dispatch between the two call styles ─────────────────────────────────
+
+    def run(self, *args, **kwargs):
+        """
+        Single public entry point for both call styles. The second argument
+        decides which one is used:
+
+          1-D (one row)   -> run(model_fn, x_instance, X_background,
+                                 feature_names=None, n_samples=300)
+                             SHAP/LIME explanation of one instance (_run).
+
+          otherwise       -> run(model, X, feature_names, max_samples=100)
+                             Global SHAP importance of a model over a
+                             dataset (_run_model).
+        """
+        data = args[1] if len(args) > 1 else kwargs.get("x_instance")
+        if data is not None and np.ndim(data) == 1:
+            return super().run(*args, **kwargs)
+        return self._run_model(*args, **kwargs)
+
+    # ── Model + dataset style ────────────────────────────────────────────────
+
+    def _run_model(self, model, X, feature_names, max_samples=100):
+        if not SHAP_AVAILABLE:
+            return {
+                "status": "SKIPPED",
+                "severity": "NONE",
+                "findings": {},
+                "summary": "shap package not installed. Run: pip install shap"
+            }
+
+        try:
+            # Keep SHAP computation fast on larger datasets
+            X_sample = X.iloc[:max_samples] if hasattr(X, 'iloc') else X[:max_samples]
+
+            try:
+                # Fast path: native support for tree-based models
+                explainer = shap.Explainer(model, X_sample)
+                shap_values = explainer(X_sample)
+                values = shap_values.values
+            except Exception:
+                # Fallback: model-agnostic path via predict_proba
+                explainer = shap.Explainer(model.predict_proba, X_sample)
+                shap_values = explainer(X_sample)
+                values = shap_values.values
+
+            # Some explainers return a 3D array for multi-class outputs
+            # (n_samples, n_features, n_classes) — take the positive class
+            if values.ndim == 3:
+                values = values[:, :, 1]
+
+            mean_abs_shap = np.abs(values).mean(axis=0)
+            importance = sorted(
+                [
+                    {"feature": str(f), "importance": float(v)}
+                    for f, v in zip(feature_names, mean_abs_shap)
+                ],
+                key=lambda x: x["importance"],
+                reverse=True
+            )
+
+            top_feature = importance[0]["feature"] if importance else None
+
+            return {
+                "status": "COMPLETED",
+                "severity": "INFO",
+                "findings": {
+                    "global_importance": importance,
+                    "top_feature": top_feature,
+                    "samples_used": int(len(X_sample))
+                },
+                "summary": (
+                    f"Top feature driving predictions: {top_feature}."
+                    if top_feature else "No dominant feature found."
+                )
+            }
+
+        except Exception as e:
+            return {
+                "status": "FAILED",
+                "severity": "NONE",
+                "findings": {},
+                "error": str(e),
+                "summary": f"SHAP explainability failed: {str(e)}"
+            }
+
+    # ── Single-instance style ─────────────────────────────────────────────────────
 
     def _run(self, model_fn, x_instance, X_background,
              feature_names=None, n_samples=300, **kwargs):

@@ -1,3 +1,4 @@
+{% from "components/feynml_logo.html" import feynml_logo %}
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
@@ -6,24 +7,118 @@
     <title>{% block title %}ML Failure Engine{% endblock %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='2') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/feynml-logo.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/design-system.css') }}">
     <script src="https://cdn.plot.ly/plotly-2.33.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/jarvis.css', v='2') }}">
+...
+<script src="{{ url_for('static', filename='js/jarvis.js', v='2') }}"></script>
     {% block head %}{% endblock %}
     {% block extra_css %}{% endblock %}
+<style>
+  /* Global CSS Reset for Responsive Design */
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+  html, body {
+    overflow-x: hidden;
+  }
+  img, svg {
+    max-width: 100%;
+    height: auto;
+  }
+  @keyframes spin1     { from{transform:rotate(0deg)}   to{transform:rotate(360deg)} }
+  @keyframes spin2     { from{transform:rotate(0deg)}   to{transform:rotate(-360deg)} }
+  @keyframes spin3     { from{transform:rotate(0deg)}   to{transform:rotate(360deg)} }
+  @keyframes fmlPulse  { 0%,100%{opacity:1;r:14}        50%{opacity:.65;r:16.5} }
+  @keyframes fmlFlick  { 0%,100%{opacity:1}             45%{opacity:.8} 50%{opacity:1} 85%{opacity:.85} }
+  @keyframes fmlScan   { 0%{stroke-dashoffset:0}        100%{stroke-dashoffset:-302} }
+  @keyframes fmlHud    { 0%,100%{opacity:.5}            50%{opacity:.2} }
+  @keyframes outerPulse{ 0%,100%{opacity:.15}           50%{opacity:.35} }
+
+  .fml-r1   { transform-origin:340px 200px; animation:spin1      10s linear infinite }
+  .fml-r2   { transform-origin:340px 200px; animation:spin2       6s linear infinite }
+  .fml-r3   { transform-origin:340px 200px; animation:spin3      15s linear infinite }
+  .fml-r4   { transform-origin:340px 200px; animation:spin2      20s linear infinite }
+  .fml-core { animation:fmlPulse  2.2s ease-in-out infinite }
+  .fml-txt  { animation:fmlFlick  5s   ease-in-out infinite }
+  .fml-scan { animation:fmlScan   3.5s linear infinite }
+  .fml-hud  { animation:fmlHud   3s   ease-in-out infinite }
+  .fml-op   { animation:outerPulse 4s  ease-in-out infinite }
+</style>
 </head>
-<body class="{{ body_class or '' }}">
+1<body class="{{ body_class or '' }}">
     <div class="d-flex flex-column min-vh-100">
         <!-- Top Navigation (SaaS Style) -->
-        <nav class="navbar navbar-expand-lg sticky-top d-print-none">
+        <nav class="navbar navbar-expand-md sticky-top d-print-none">
             <div class="container-fluid px-4">
-                <a class="navbar-brand d-flex align-items-center fw-bold text-primary" href="{{ url_for('landing') }}">
-                    <i class="bi bi-shield-fill-exclamation text-indigo-600 me-2 fs-4"></i>
-                    <span>FeynML</span>
-                </a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+<a href="/" class="navbar-brand d-flex align-items-center gap-2 text-decoration-none"
+   style="gap:10px;">
+
+  <!-- 32×32 JARVIS Reactor (no wordmark) -->
+  <svg width="32" height="32" viewBox="0 0 32 32"
+       xmlns="http://www.w3.org/2000/svg"
+       role="img" aria-label="FeynML arc reactor logo"
+       style="flex-shrink:0;">
+    <style>
+      .nr1{transform-origin:16px 16px;animation:navSpin1 8s linear infinite}
+      .nr2{transform-origin:16px 16px;animation:navSpin2 5s linear infinite}
+      .nc {animation:navPulse 2s ease-in-out infinite}
+      @keyframes navSpin1{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+      @keyframes navSpin2{from{transform:rotate(0deg)}to{transform:rotate(-360deg)}}
+      @keyframes navPulse{0%,100%{opacity:1}50%{opacity:.55}}
+    </style>
+    <!-- Outer static ring -->
+    <circle cx="16" cy="16" r="14" fill="none" stroke="var(--fy-amber)" stroke-width="0.4" opacity="0.3"/>
+    <!-- Ring 1 — slow clockwise -->
+    <g class="nr1">
+      <circle cx="16" cy="16" r="12" fill="none" stroke="var(--fy-amber)" stroke-width="1.2"
+        stroke-dasharray="10 3 3 3 16 3" opacity="0.75"/>
+    </g>
+    <!-- Ring 2 — counter-rotate with 3 nodes -->
+    <g class="nr2">
+      <circle cx="16" cy="16" r="9" fill="none" stroke="var(--fy-amber)" stroke-width="0.8"
+        stroke-dasharray="7 2 2 2 12 2" opacity="0.6"/>
+      <circle cx="16"   cy="7"    r="1.5" fill="var(--fy-amber)" opacity="0.9"/>
+      <circle cx="23.8" cy="20.5" r="1.5" fill="var(--fy-amber)" opacity="0.9"/>
+      <circle cx="8.2"  cy="20.5" r="1.5" fill="var(--fy-amber)" opacity="0.9"/>
+    </g>
+    <!-- Core glow layers -->
+    <circle cx="16" cy="16" r="6"   fill="var(--fy-steel)" opacity="0.7"/>
+    <circle cx="16" cy="16" r="4.5" fill="var(--fy-steel)" opacity="0.8"/>
+        <circle cx="16" cy="16" r="3.2" fill="var(--fy-amber)" opacity="0.85"/>
+        <circle cx="16" cy="16" r="2.2" fill="var(--fy-amber)" class="nc" opacity="0.95"/>
+    <!-- Core spokes -->
+    <g stroke="var(--fy-steel)" stroke-width="0.8" opacity="0.9">
+      <line x1="16" y1="13.5" x2="16" y2="15.2"/>
+      <line x1="16" y1="16.8" x2="16" y2="18.5"/>
+      <line x1="13.5" y1="16" x2="15.2" y2="16"/>
+      <line x1="16.8" y1="16" x2="18.5" y2="16"/>
+      <line x1="14.2" y1="14.2" x2="15.5" y2="15.5"/>
+      <line x1="16.5" y1="16.5" x2="17.8" y2="17.8"/>
+      <line x1="17.8" y1="14.2" x2="16.5" y2="15.5"/>
+      <line x1="15.5" y1="16.5" x2="14.2" y2="17.8"/>
+    </g>
+  </svg>
+
+  <!-- Text wordmark next to reactor -->
+  <span style="
+    font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-weight: 800;
+    font-size: 18px;
+    color: #ffffff;
+    letter-spacing: 2px;
+    line-height: 1;
+  ">FeynML</span>
+
+</a>
+                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
                     <span class="navbar-toggler-icon"></span>
                 </button>
                 <div class="collapse navbar-collapse" id="navbarNav">
@@ -41,7 +136,7 @@
                             <a class="nav-link {{ 'active' if request.endpoint == 'contact' }}" href="{{ url_for('contact') }}">Contact</a>
                         </li>
                     </ul>
-                    <div class="d-flex align-items-center gap-3">
+                    <div class="d-flex align-items-center gap-3 navbar-actions">
                         <div class="d-flex align-items-center gap-3 me-2">
                             <a href="https://github.com/B241561" target="_blank" class="text-muted fs-5 hover-indigo"><i class="fa-brands fa-github"></i></a>
                             <a href="https://www.linkedin.com/in/arman-kaushik-29b5b6370/" target="_blank" class="text-muted fs-5 hover-indigo"><i class="fa-brands fa-linkedin"></i></a>
@@ -76,7 +171,7 @@
         <div class="d-flex flex-grow-1">
             <!-- Sidebar (Only for App Views) -->
             {% if request.endpoint in ['index', 'configure_schema', 'analysis_progress', 'view_dashboard', 'view_report', 'visual_explorer', 'notes', 'tasks', 'admin'] %}
-            <nav class="sidebar shadow d-print-none">
+            <nav class="sidebar d-print-none">
                 <div class="brand d-lg-none">
                     <h4 class="text-white mb-0">FeynML</h4>
                 </div>
@@ -126,6 +221,21 @@
                             <i class="bi bi-search"></i> Root Cause
                         </a>
                     </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ 'active' if request.endpoint == 'codebase.index' }}" href="/codebase/">
+                            <i class="bi bi-file-earmark-code"></i> Code Investigator
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('evidence.') }}" href="/evidence/">
+                            <i class="bi bi-diagram-3"></i> Evidence Graph
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith('ops.') }}" href="/models/">
+                            <i class="bi bi-boxes"></i> Model Registry
+                        </a>
+                    </li>
                     <li class="nav-item mt-4">
                         <div class="px-3 small text-muted text-uppercase fw-bold opacity-50">System</div>
                     </li>
@@ -150,75 +260,93 @@
 
             <!-- Main Content -->
             <main class="main-content w-100 {{ 'no-padding' if request.endpoint in ['landing', 'features', 'about', 'faq', 'contact'] }}">
-                {% with messages = get_flashed_messages() %}
+                {% with messages = get_flashed_messages(with_categories=True) %}
                   {% if messages %}
-                    {% for message in messages %}
-                      <div class="alert alert-info alert-dismissible fade show shadow-sm border-0 mb-4" role="alert">
-                        {{ message }}
-                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-                      </div>
+                    {% for category, message in messages %}
+                                            <div class="alert alert-{{ 'danger' if category == 'error' else 'success' if category == 'success' else 'warning' }} alert-dismissible fade show shadow-sm border-0 mb-4" role="alert" style="background: var(--fy-bg-raised); border: 1px solid {{ 'var(--fy-critical)' if category in ['error', 'danger'] else 'var(--fy-stable)' if category == 'success' else 'var(--fy-medium)' }}; color: var(--fy-text);">
+                                                {{ message }}
+                                                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                                            </div>
                     {% endfor %}
                   {% endif %}
                 {% endwith %}
                 
+                {% if update_info %}
+                <div class="alert alert-info py-2 small" role="status">
+                    FeynML {{ update_info.latest }} is available (you have {{ app_version }}).
+                    <a href="{{ update_info.url }}" target="_blank" rel="noopener noreferrer">Release notes and download</a>
+                </div>
+                {% endif %}
+                {% if engine_failures %}
+                <div id="engine-health-warning" class="alert mb-4" role="alert" style="background: var(--fy-bg-raised); border: 1px solid var(--fy-critical); color: var(--fy-text);">
+                    <strong>Some analysis engines failed to load:</strong> {{ engine_failures | join(', ') }}.
+                    Their results will be missing. See the application log for details.
+                </div>
+                {% endif %}
+
                 {% block content %}{% endblock %}
             </main>
         </div>
 
         <!-- Global Footer -->
-        <footer class="footer d-print-none">
-            <div class="container px-4">
-                <div class="footer-wrapper">
-                    <div class="footer-grid">
-                        <div class="footer-column footer-branding">
-                            <a href="{{ url_for('index') }}" class="footer-logo d-inline-flex align-items-center gap-2 text-decoration-none">
-                                <span class="footer-logo-mark">F</span>
-                                <span class="footer-logo-text">FeynML</span>
-                            </a>
-                            <p class="footer-copy mt-3 mb-3">AI-Powered ML Failure Investigation Platform</p>
-                            <p class="footer-copy footer-copy-muted">Detect drift, leakage, calibration issues and model failures with explainable diagnostics.</p>
-                        </div>
-                        <div class="footer-column footer-links-column">
-                            <h6 class="footer-title">Platform</h6>
-                            <ul class="footer-links">
-                                <li><a href="{{ url_for('features') }}" class="footer-link">Features</a></li>
-                                <li><a href="{{ url_for('index') }}" class="footer-link">Dashboard</a></li>
-                                <li><a href="#" class="footer-link">Reports</a></li>
-                                <li><a href="{{ url_for('admin') }}" class="footer-link">Admin Console</a></li>
-                            </ul>
-                        </div>
-                        <div class="footer-column footer-links-column">
-                            <h6 class="footer-title">Resources</h6>
-                            <ul class="footer-links">
-                                <li><a href="{{ url_for('about') }}" class="footer-link">About</a></li>
-                                <li><a href="{{ url_for('faq') }}" class="footer-link">FAQ</a></li>
-                                <li><a href="#" class="footer-link">Documentation</a></li>
-                                <li><a href="{{ url_for('contact') }}" class="footer-link">Contact</a></li>
-                            </ul>
-                        </div>
-                        <div class="footer-column footer-connect-column">
-                            <div class="footer-connect-card">
-                                <h6 class="footer-title">Connect</h6>
-                                <div class="footer-connect-buttons">
-                                    <a href="https://www.linkedin.com/in/arman-kaushik-29b5b6370/" target="_blank" rel="noopener noreferrer" class="footer-connect-button footer-connect-btn-linkedin">
-                                        <i class="fa-brands fa-linkedin me-2"></i>LinkedIn
-                                    </a>
-                                    <a href="https://github.com/B241561" target="_blank" rel="noopener noreferrer" class="footer-connect-button footer-connect-btn-github">
-                                        <i class="fa-brands fa-github me-2"></i>GitHub
-                                    </a>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="footer-bottom">
-                        <div class="footer-divider"></div>
-                        <p class="footer-bottom-copy">&copy; 2026 FeynML<br>Understanding Why Models Fail</p>
-                    </div>
+        <footer class="fy-footer d-print-none">
+            <div class="fy-footer-grid">
+                <div class="fy-footer-brand">
+                    <div class="brand-mark"><span class="dot"></span> FeynML</div>
+                    <p>ML failure investigation engine. Detect drift, audit calibration,
+                    and trace root causes — statistically grounded, explained plainly.</p>
                 </div>
+
+                <div class="fy-footer-col">
+                    <h4>Platform</h4>
+                    <a href="{{ url_for('features') }}">Features</a>
+                    <a href="{{ url_for('index') }}">Dashboard</a>
+                    <a href="#">Reports</a>
+                    <a href="{{ url_for('admin') }}">Admin Console</a>
+                </div>
+
+                <div class="fy-footer-col">
+                    <h4>Resources</h4>
+                    <a href="{{ url_for('about') }}">About</a>
+                    <a href="{{ url_for('faq') }}">FAQ</a>
+                    <a href="#">Documentation</a>
+                    <a href="{{ url_for('contact') }}">Contact</a>
+                </div>
+
+                <div class="fy-footer-col">
+                    <h4>Connect</h4>
+                    <a href="https://github.com/B241561" target="_blank" rel="noopener noreferrer">GitHub</a>
+                    <a href="https://www.linkedin.com/in/arman-kaushik-29b5b6370/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+                </div>
+            </div>
+
+            <div class="fy-footer-status">
+                <div class="fy-status-left">
+                    <span class="fy-live-dot"></span>
+                    <span class="mono">{{ 'ENGINE ISSUES' if engine_failures else 'SYSTEM HEALTHY' }} — v{{ app_version }}</span>
+                    {% if current_user.is_authenticated %}<a href="/diagnostics" class="mono small ms-2">diagnostics</a>{% endif %}
+                </div>
+                <div class="fy-status-right">
+                    <a href="https://github.com/B241561" target="_blank" rel="noopener noreferrer" class="fy-icon-link">GH</a>
+                    <a href="https://www.linkedin.com/in/arman-kaushik-29b5b6370/" target="_blank" rel="noopener noreferrer" class="fy-icon-link">in</a>
+                </div>
+            </div>
+
+            {% if missing_optional_features %}
+            <details id="optional-features-note" class="mono" style="font-size: 0.75rem; opacity: 0.7;">
+                <summary>Diagnostics: {{ missing_optional_features | length }} optional feature(s) unavailable in this build</summary>
+                <ul>{% for feature in missing_optional_features %}<li>{{ feature }}</li>{% endfor %}</ul>
+            </details>
+            {% endif %}
+
+            <div class="fy-footer-legal">
+                <span>&copy; 2026 FeynML — Understanding Why Models Fail</span>
+                <span>Built independently, deployed on Render</span>
             </div>
         </footer>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="{{ url_for('static', filename='js/feynml-logo.js') }}"></script>
     <script>
         // Dark Mode Logic
         const themeToggle = document.getElementById('themeToggle');
@@ -285,6 +413,21 @@
         });
 
         document.addEventListener('DOMContentLoaded', function() {
+            document.querySelectorAll('.main-content table').forEach(table => {
+                if (table.closest('.table-responsive')) {
+                    return;
+                }
+
+                const wrapper = document.createElement('div');
+                wrapper.className = 'table-responsive';
+                wrapper.style.overflowX = 'auto';
+                wrapper.style.webkitOverflowScrolling = 'touch';
+                table.parentNode.insertBefore(wrapper, table);
+                wrapper.appendChild(table);
+            });
+        });
+
+        document.addEventListener('DOMContentLoaded', function() {
             if (window.location.pathname !== '/admin') {
                 return;
             }
@@ -308,7 +451,25 @@
             headerGroup.insertBefore(analyticsButton, settingsButton || null);
         });
     </script>
-    {% block scripts %}{% endblock %}
-    {% include 'components/chatbot.html' %}
-</body>
-</html>
+  {% block scripts %}{% endblock %}
+  {% include 'components/chatbot.html' %}
+  <script>
+    // Show progress on any form that posts, so long uploads and runs never look frozen.
+    document.addEventListener('submit', function (event) {
+      const form = event.target;
+      if ((form.method || '').toLowerCase() !== 'post' || form.dataset.noBusy !== undefined) return;
+      form.querySelectorAll('button[type="submit"], button:not([type])').forEach(function (button) {
+        button.disabled = true;
+        button.dataset.label = button.innerHTML;
+        button.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Working…';
+      });
+    });
+    window.addEventListener('pageshow', function () {
+      document.querySelectorAll('button[data-label]').forEach(function (button) {
+        button.disabled = false; button.innerHTML = button.dataset.label;
+      });
+    });
+  </script>
+  {% include 'components/jarvis_widget.html' %}
+  </body>
+  </html>

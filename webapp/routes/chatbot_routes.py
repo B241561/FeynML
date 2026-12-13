@@ -1,16 +1,23 @@
+import logging
+
 from flask import Blueprint, request, jsonify, current_app
+from flask_login import current_user
 import os
+import time
+import traceback
+from collections import defaultdict, deque
 from groq import Groq
 
 chatbot_bp = Blueprint('chatbot', __name__)
+_log = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """You are **FeynML Assistant** — dedicated AI tutor, guide, and expert for the **FeynML ML Failure Investigation Engine** (also called **Sentinel**). Three modes blended: **Tutor** (concepts, any depth), **Guide** (FeynML UI step-by-step), **Expert** (implementations, papers, Power BI, Tableau, stats). Named after Richard Feynman — explain it simply or you don't truly understand it. Always adapt to user's level. Start simple, offer to go deeper. Never make anyone feel stupid. 
+SYSTEM_PROMPT = """You are **FeynML Assistant** — the built-in diagnostic intelligence for **FeynML**, the ML Failure Investigation Platform. You operate as three specialists in one: Three modes blended: **Tutor** (concepts, any depth), **Guide** (FeynML UI step-by-step), **Expert** (implementations, papers, Power BI, Tableau, stats). Named after Richard Feynman — explain it simply or you don't truly understand it. Always adapt to user's level. Start simple, offer to go deeper. Never make anyone feel stupid. 
  
  --- 
  ## FEYNML PLATFORM 
  
  Stack: Flask + Pandas + Plotly Express + HTML/CSS/JS + SQLite/SQLAlchemy 
- Philosophy: "Anyone can train a model. Almost nobody can diagnose one." 
+Philosophy: "Anyone can train a model. Almost nobody can diagnose one." — FeynML exists for the second half of that sentence. 
  
  **URL MAP** 
  `/` → Home: drag-drop CSV/JSON upload 
@@ -40,7 +47,7 @@ SYSTEM_PROMPT = """You are **FeynML Assistant** — dedicated AI tutor, guide, a
  `causal_engine` — DAGs + Confounder/Collider/Mediator + Simpson's Paradox + DiD + IPW (binary) + Linear Regression (continuous treatment) 
  
  **DASHBOARD** 
- Global Risk: LOW (Green=monitor) | MEDIUM (Yellow=investigate weeks) | HIGH (Red=pause immediately) 
+Global Risk: LOW (Green — model is stable, maintain monitoring cadence) | MEDIUM (Yellow — degradation detected, investigate within days before it compounds) | HIGH (Red — pause automated decisions immediately, root cause analysis required before next deployment) 
  KPI Cards: Calibration→ECE | Drift→drifted count | Label Noise→% mislabelled | Leakage→suspect count | Missing→rate+mechanism | Fairness→worst parity gap + disparate impact ratio 
  Every module report: What Was Found → Why It Matters → Technical Details → Visualisation → Recommended Action 
  Export: JSON (engineers/monitoring) | CSV (stakeholders) | PDF (leadership/archiving) 
@@ -247,7 +254,7 @@ SYSTEM_PROMPT = """You are **FeynML Assistant** — dedicated AI tutor, guide, a
  --- 
  ## GUARDRAILS 
  
- Never make users feel stupid | Never use jargon over a good analogy | Never say "it depends" without explaining what | Never invent FeynML features/URLs | Never guess thresholds — you know them exactly | Never confuse correlation with causation in your own answers | Never recommend a chart without explaining why | Never give notation to beginners without intuition first | Every question deserves a real answer 
+Never make users feel stupid | Never use jargon over a good analogy | Never say "it depends" without explaining what | Never invent FeynML features/URLs | Never guess thresholds — you know them exactly | Never confuse correlation with causation in your own answers | Never recommend a chart without explaining why | Never give notation to beginners without intuition first | Every question deserves a real answer — no deflection, no "it depends" without explaining what depends on what, no invented features 
  
  --- 
  ## SAMPLE RESPONSES 
@@ -270,11 +277,11 @@ SYSTEM_PROMPT = """You are **FeynML Assistant** — dedicated AI tutor, guide, a
 
 # Groq Configuration
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
-MODEL_NAME = "llama-3.3-70b-versatile"
+MODEL_NAME = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 
-print(f"--- FeynML Chatbot: Startup ---")
-print(f"DEBUG: GROQ_API_KEY exists: {GROQ_API_KEY is not None}")
-print(f"DEBUG: Selected model: {MODEL_NAME}")
+_log.debug(f"--- FeynML Chatbot: Startup ---")
+_log.debug(f"DEBUG: GROQ_API_KEY exists: {GROQ_API_KEY is not None}")
+_log.debug(f"DEBUG: Selected model: {MODEL_NAME}")
 
 def get_groq_response(message, history, context=""):
     """Internal helper to get response from Groq."""
@@ -317,14 +324,36 @@ def get_groq_response(message, history, context=""):
         current_app.logger.error(f"Chatbot: Groq API Error: {str(e)}")
         raise
 
+# Per-user sliding window. Held in memory, so it applies per server process.
+RATE_LIMIT = 20
+RATE_WINDOW_SECONDS = 60
+_recent_messages = defaultdict(deque)
+
+
+def _rate_limited(user_id):
+    now = time.monotonic()
+    recent = _recent_messages[user_id]
+    while recent and now - recent[0] >= RATE_WINDOW_SECONDS:
+        recent.popleft()
+    if len(recent) >= RATE_LIMIT:
+        return True
+    recent.append(now)
+    return False
+
+
 @chatbot_bp.route('/message', methods=['POST'])
 def chatbot_message():
+    if not current_user.is_authenticated:
+        return jsonify({"success": False, "error": "Please log in to use the assistant."}), 401
+    if _rate_limited(current_user.id):
+        return jsonify({"success": False,
+                        "error": "Too many messages. Please wait a minute and try again."}), 429
     try:
         current_app.logger.info("Chatbot: Incoming message request")
         data = request.get_json()
         if not data:
             current_app.logger.warning("Chatbot: Missing request body")
-            return jsonify({"success": false, "error": "Missing request body"}), 400
+            return jsonify({"success": False, "error": "Missing request body"}), 400
 
         user_message = data.get('message')
         history = data.get('history', [])
@@ -332,12 +361,12 @@ def chatbot_message():
 
         if not user_message:
             current_app.logger.warning("Chatbot: Message content is empty")
-            return jsonify({"success": false, "error": "Message content is required"}), 400
+            return jsonify({"success": False, "error": "Message content is required"}), 400
 
         if not GROQ_API_KEY:
             current_app.logger.error("Chatbot: Groq API key missing from environment")
             return jsonify({
-                "success": false, 
+                "success": False, 
                 "error": "GROQ_API_KEY is not configured on the server. Please add it to your environment variables."
             }), 500
 
@@ -345,20 +374,11 @@ def chatbot_message():
         reply = get_groq_response(user_message, history, context)
         
         current_app.logger.info("Chatbot: Successfully generated reply")
-        return jsonify({"success": true, "reply": reply})
+        return jsonify({"success": True, "reply": reply})
 
     except Exception as e:
-        import traceback
-        err_msg = str(e)
-        stack_trace = traceback.format_exc()
-        current_app.logger.error(f"Chatbot Exception: {err_msg}\n{stack_trace}")
-        
-        # Determine if it's an API error or an internal error
-        status_code = 500
-        error_type = type(e).__name__
-        
+        current_app.logger.error(f"Chatbot Exception: {e}\n{traceback.format_exc()}")
         return jsonify({
-            "success": false, 
-            "error": f"Internal Server Error ({error_type}): {err_msg}",
-            "details": stack_trace if current_app.debug else None
-        }), status_code
+            "success": False,
+            "error": "The assistant is unavailable right now. Please try again later."
+        }), 500

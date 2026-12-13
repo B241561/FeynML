@@ -78,7 +78,7 @@ class LabelNoiseAnalyzer(BaseModule):
         """
         self._log(f"Running regression noise detection on {len(X)} samples")
         
-        reg = RandomForestRegressor(n_estimators=50, random_state=42, n_jobs=-1)
+        reg = RandomForestRegressor(n_estimators=50, random_state=42, n_jobs=1)
         
         try:
             y_pred = cross_val_predict(reg, X, y, cv=cv)
@@ -177,6 +177,7 @@ class LabelNoiseAnalyzer(BaseModule):
             if len(unique_classes) == n_samples:
                  return {
                     'noisy_indices': [],
+                    'label_issues': np.zeros(n_samples, dtype=bool),
                     'n_total': n_samples,
                     'label_issues_df': pd.DataFrame(),
                     'n_issues': 0,
@@ -206,7 +207,7 @@ class LabelNoiseAnalyzer(BaseModule):
                 self._log(f"Dynamically reduced CV folds to {cv_folds} due to small class sizes")
 
         if clf is None:
-            clf = RandomForestClassifier(n_estimators=50, random_state=42, n_jobs=-1)
+            clf = RandomForestClassifier(n_estimators=50, random_state=42, n_jobs=1)
             self._log("Using default RandomForestClassifier for predictions")
         
         # Get cross-validated predictions
@@ -217,10 +218,7 @@ class LabelNoiseAnalyzer(BaseModule):
             self._error(f"Failed to get predictions: {e}")
             return {
                 'noisy_indices': [],
-                'n_total': n_samples,
-                'label_issues_df': pd.DataFrame(),
-                'n_issues': 0,
-                'estimated_noise_rate': 0.0,
+                    'label_issues': np.zeros(n_samples, dtype=bool),
                 'status': 'FAILED',
                 'error': str(e)
             }
@@ -249,6 +247,7 @@ class LabelNoiseAnalyzer(BaseModule):
                 
                 return {
                     'noisy_indices': label_issues.tolist(),
+                    'label_issues': issues_bool,
                     'n_total': n_samples,
                     'label_issues_df': issues_df,
                     'n_issues': int(np.sum(issues_bool)),
@@ -276,15 +275,36 @@ class LabelNoiseAnalyzer(BaseModule):
         })
         issues_df = issues_df[issues_df['is_issue']].sort_values('confidence_score')
         
+        flagged_fraction = float(np.mean(issues_bool))
         self._log(f"Confidence-based detection identified {np.sum(issues_bool)} issues")
+        
+        # Implausibility guard (Phase 1 Step 4): if fallback flags > 50% of samples,
+        # the method is likely miscalibrated on this dataset.
+        # Do NOT present this as a high-confidence finding.
+        IMPLAUSIBLE_FRACTION_THRESHOLD = 0.50
+        implausible = flagged_fraction > IMPLAUSIBLE_FRACTION_THRESHOLD
+        result_status = 'FALLBACK_UNRELIABLE' if implausible else 'FALLBACK'
+        if implausible:
+            self._warn(
+                f"Confidence-based fallback flagged {flagged_fraction:.0%} of samples "
+                f"(>{IMPLAUSIBLE_FRACTION_THRESHOLD:.0%}). "
+                "Method may be miscalibrated. Result marked UNRELIABLE."
+            )
         
         return {
             'noisy_indices': np.where(issues_bool)[0].tolist(),
+            'label_issues': issues_bool,
             'n_total': n_samples,
             'label_issues_df': issues_df,
             'n_issues': int(np.sum(issues_bool)),
-            'estimated_noise_rate': float(np.mean(issues_bool)),
-            'status': 'SUCCESS'
+            'estimated_noise_rate': flagged_fraction,
+            'status': result_status,
+            'fallback': True,
+            'implausible': implausible,
+            'warning': (
+                "Cleanlab unavailable or failed; confidence-based fallback used. "
+                + ("Flagged fraction implausible - treat as UNRELIABLE." if implausible else "")
+            ),
         }
 
     def asymmetric_noise_matrix(self, y_noisy, y_clean=None):
@@ -462,18 +482,36 @@ class LabelNoiseAnalyzer(BaseModule):
                 return self._result(self._serialize_findings(findings), severity='WARNING', module_name="LabelNoiseAnalyzer")
 
             summary = self.noise_summary(results, y)
-            
-            severity = 'NONE'
-            if results.get('estimated_noise_rate', 0) > 0.2:
-                severity = 'CRITICAL'
-            elif results.get('estimated_noise_rate', 0) > 0.1:
-                severity = 'HIGH'
-            elif results.get('estimated_noise_rate', 0) > 0.05:
-                severity = 'MEDIUM'
-            
+
+            # Determine severity and execution status
+            # If the fallback is unreliable, report DEGRADED (not CRITICAL/SUCCESS)
+            is_fallback_unreliable = results.get('status') == 'FALLBACK_UNRELIABLE'
+            is_fallback = results.get('fallback', False)
+
+            if is_fallback_unreliable:
+                # Implausible fraction flagged — don't feed as high-confidence evidence
+                severity = 'WARNING'
+                exec_status = 'DEGRADED'
+            else:
+                severity = 'NONE'
+                if results.get('estimated_noise_rate', 0) > 0.2:
+                    severity = 'CRITICAL'
+                elif results.get('estimated_noise_rate', 0) > 0.1:
+                    severity = 'HIGH'
+                elif results.get('estimated_noise_rate', 0) > 0.05:
+                    severity = 'MEDIUM'
+                exec_status = None  # will be inferred from severity by _result()
+
             findings = {
+                'status': results.get('status', 'SUCCESS'),
+                'execution_status': exec_status or (
+                    'DEGRADED' if is_fallback else 'SUCCESS'
+                ),
                 'label_issues': results,
-                'summary': summary
+                'summary': summary,
+                'fallback_used': is_fallback,
+                'implausible_result': is_fallback_unreliable,
+                'warning': results.get('warning', ''),
             }
             
             # Ensure findings are JSON-serializable

@@ -473,8 +473,8 @@ class CausalInferenceEngine(BaseModule):
         Parameters
         ----------
         df : pandas.DataFrame
-        treatment_col : str
-        outcome_col : str
+        treatment_col : str | None
+        outcome_col : str | None
         covariates : list of str, optional
         **kwargs : additional arguments
         
@@ -485,12 +485,39 @@ class CausalInferenceEngine(BaseModule):
         if covariates is None:
             covariates = []
         
+        # ── None-guard for optional inputs (Phase 1 C1/C3 fix) ──────────────
+        if not treatment_col or not outcome_col:
+            skip_msg = (
+                "Causal analysis requires both 'treatment_col' and 'outcome_col' "
+                "to be specified — one or both are missing."
+            )
+            self._warn(skip_msg)
+            findings = self._serialize_findings({'error': skip_msg, 'status': 'SKIPPED'})
+            return self._result(findings, severity='NONE', status='SKIPPED',
+                                skip_reason=skip_msg, module_name="CausalInferenceEngine")
+        
         try:
             findings = {}
             
             # Resolve columns
             treatment_col = self._resolve_target(df, treatment_col)
             outcome_col = self._resolve_target(df, outcome_col)
+            
+            # Pre-flight: check treated / control rows exist BEFORE calling estimate_ate
+            import numpy as _np
+            T_check = df[treatment_col].values.astype(float)
+            n_treated = int((_np.array(T_check) == 1).sum())
+            n_control = int((_np.array(T_check) == 0).sum())
+            if n_treated == 0 or n_control == 0:
+                skip_msg = (
+                    f"Causal analysis requires both treated (T=1, found {n_treated}) "
+                    f"and control (T=0, found {n_control}) observations."
+                )
+                self._warn(skip_msg)
+                findings = self._serialize_findings({'error': skip_msg, 'status': 'SKIPPED',
+                                                     'n_treated': n_treated, 'n_control': n_control})
+                return self._result(findings, severity='NONE', status='SKIPPED',
+                                    skip_reason=skip_msg, module_name="CausalInferenceEngine")
             
             # Estimate ATE
             ate_result = self.estimate_ate(df, treatment_col, outcome_col, covariates)
