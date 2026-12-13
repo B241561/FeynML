@@ -1,5 +1,7 @@
 import os
+import sys
 import json
+import logging
 import re
 import traceback
 from datetime import datetime, timedelta
@@ -9,6 +11,10 @@ from urllib.parse import urljoin, urlparse
 from werkzeug.utils import secure_filename
 import io
 import csv
+
+# Import numpy before plotly to fix PyInstaller frozen environment issue
+import numpy
+
 import plotly
 import plotly.graph_objects as go
 import plotly.express as px
@@ -68,18 +74,38 @@ app.config["PROPAGATE_EXCEPTIONS"] = True
 app.config["TRAP_HTTP_EXCEPTIONS"] = True
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'feyn-ml-investigator-key-2024')
 
-# Database configuration
+# Database configuration - support both development and desktop modes
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 ROOT_DIR = os.path.abspath(os.path.join(BASE_DIR, '..'))
-DATABASE_PATH = os.path.join(ROOT_DIR, 'feynml.db')
+
+# Check if running in desktop mode (PyInstaller frozen or desktop package)
+DESKTOP_MODE = getattr(sys, 'frozen', False) or os.environ.get('FEYNML_DESKTOP_MODE', 'false').lower() == 'true'
+
+if DESKTOP_MODE:
+    # Use desktop path resolution for portable application
+    try:
+        from desktop.paths import get_database_path, get_uploads_dir, get_reports_dir, get_logs_dir
+        DATABASE_PATH = get_database_path()
+        UPLOAD_FOLDER = get_uploads_dir()
+        REPORT_FOLDER = get_reports_dir()
+        LOG_FILE = os.path.join(get_logs_dir(), 'app.log')
+    except ImportError:
+        # Fallback to local paths if desktop package not available
+        DATABASE_PATH = os.path.join(ROOT_DIR, 'feynml.db')
+        UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
+        REPORT_FOLDER = os.path.join(BASE_DIR, 'reports')
+        LOG_FILE = os.path.join(BASE_DIR, 'logs', 'app.log')
+else:
+    # Standard development/Render deployment paths
+    DATABASE_PATH = os.path.join(ROOT_DIR, 'feynml.db')
+    UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
+    REPORT_FOLDER = os.path.join(BASE_DIR, 'reports')
+    LOG_FILE = os.path.join(BASE_DIR, 'logs', 'app.log')
+
 app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', f'sqlite:///{DATABASE_PATH}')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 # Path configuration
-UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
-REPORT_FOLDER = os.path.join(BASE_DIR, 'reports')
-LOG_FILE = os.path.join(BASE_DIR, 'logs', 'app.log')
-
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 
 
@@ -169,6 +195,15 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(REPORT_FOLDER, exist_ok=True)
 os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
 
+_report_lifecycle_logger = logging.getLogger('feynml.report_lifecycle')
+_report_lifecycle_logger.setLevel(logging.INFO)
+_report_lifecycle_logger.propagate = False
+if not any(getattr(handler, 'baseFilename', None) == os.path.abspath(LOG_FILE)
+        for handler in _report_lifecycle_logger.handlers):
+    _report_log_handler = logging.FileHandler(LOG_FILE, encoding='utf-8')
+    _report_log_handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    _report_lifecycle_logger.addHandler(_report_log_handler)
+
 ALLOWED_EXTENSIONS = {'csv', 'json'}
 _df_cache = {}
 # Lazy analysis runner: avoid importing heavy engine modules at import time
@@ -186,7 +221,7 @@ def get_runner():
     if runner is None:
         try:
             from webapp.services.analysis_runner import AnalysisRunner
-            runner = AnalysisRunner()
+            runner = AnalysisRunner(report_folder=app.config['REPORT_FOLDER'])
         except Exception:
             runner = None
     return runner
@@ -1475,6 +1510,12 @@ def analysis_status():
         report_id = None
         if r.report_path:
             report_id = os.path.basename(r.report_path).replace('.json', '')
+        if r.status == 'completed' and report_id:
+            redirect_url = url_for('view_dashboard', report_id=report_id)
+            _report_lifecycle_logger.info(
+                'REPORT_REDIRECT id=%s report_path=%s url=%s status=%s',
+                report_id, r.report_path, redirect_url, r.status
+            )
         return jsonify({
             'status': r.status,
             'progress': r.progress,
@@ -1523,7 +1564,14 @@ def analysis_results():
             return redirect(url_for('analysis_progress'))
 
         report_id = os.path.basename(runner.report_path).replace('.json', '')
-        return redirect(url_for('view_dashboard', report_id=report_id))
+        redirect_url = url_for('view_dashboard', report_id=report_id)
+        _report_lifecycle_logger.info(
+            'REPORT_REDIRECT id=%s report_path=%s url=%s cwd=%s frozen=%s '
+            'localappdata=%s configured_reports_dir=%s',
+            report_id, runner.report_path, redirect_url, os.getcwd(),
+            getattr(sys, 'frozen', False), os.environ.get('LOCALAPPDATA'), REPORT_FOLDER
+        )
+        return redirect(redirect_url)
     except Exception:
         traceback.print_exc()
         raise
@@ -1532,7 +1580,13 @@ def analysis_results():
 @app.route('/dashboard/<report_id>')
 @login_required
 def view_dashboard(report_id):
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
+    filepath = os.path.abspath(os.path.join(REPORT_FOLDER, f"{report_id}.json"))
+    _report_lifecycle_logger.info(
+        'REPORT_LOOKUP requested_id=%s lookup_path=%s exists=%s cwd=%s frozen=%s '
+        'localappdata=%s configured_reports_dir=%s',
+        report_id, filepath, os.path.exists(filepath), os.getcwd(),
+        getattr(sys, 'frozen', False), os.environ.get('LOCALAPPDATA'), REPORT_FOLDER
+    )
     if not os.path.exists(filepath):
         flash('Report not found.', 'warning')
         return redirect(url_for('index'))
@@ -1880,11 +1934,17 @@ def reports_home():
 @login_required
 def view_report(report_id):
     report = Report.query.filter_by(report_id=report_id, user_id=current_user.id).first()
+    filepath = os.path.abspath(os.path.join(REPORT_FOLDER, f"{report_id}.json"))
+    _report_lifecycle_logger.info(
+        'SAVED_REPORT_LOOKUP requested_id=%s lookup_path=%s exists=%s database_record=%s '
+        'cwd=%s frozen=%s localappdata=%s configured_reports_dir=%s',
+        report_id, filepath, os.path.exists(filepath), report is not None, os.getcwd(),
+        getattr(sys, 'frozen', False), os.environ.get('LOCALAPPDATA'), REPORT_FOLDER
+    )
     if not report:
         flash('Report not found in your workspace.', 'warning')
         return redirect(url_for('saved_reports'))
 
-    filepath = os.path.join(REPORT_FOLDER, f"{report_id}.json")
     if not os.path.exists(filepath):
         flash('Report artifact missing.', 'danger')
         return redirect(url_for('saved_reports'))

@@ -44,6 +44,25 @@ def permutation_importance_spike(model, X, y, feature_names=None, n_repeats=5):
     Detect leakage via permutation importance spikes.
     A 'spike' is defined as one feature having significantly higher importance than others.
     """
+    # Validate that model is a valid sklearn estimator
+    if model is None:
+        return {
+            "importances": {},
+            "top_feature": None,
+            "spike_ratio": 0.0,
+            "is_spike": False,
+            "error": "Model is None"
+        }
+    
+    if not hasattr(model, 'predict'):
+        return {
+            "importances": {},
+            "top_feature": None,
+            "spike_ratio": 0.0,
+            "is_spike": False,
+            "error": "Model does not have predict method"
+        }
+    
     if isinstance(X, pd.DataFrame):
         feature_names = X.columns.tolist()
         X_data = X
@@ -52,8 +71,18 @@ def permutation_importance_spike(model, X, y, feature_names=None, n_repeats=5):
         if feature_names is None:
             feature_names = [f"feat_{i}" for i in range(X.shape[1])]
 
-    r = permutation_importance(model, X_data, y, n_repeats=n_repeats, random_state=42)
-    importances = r.importances_mean
+    try:
+        r = permutation_importance(model, X_data, y, n_repeats=n_repeats, random_state=42)
+        importances = r.importances_mean
+    except Exception as e:
+        # If permutation importance fails (e.g., model not fitted), return error
+        return {
+            "importances": {},
+            "top_feature": None,
+            "spike_ratio": 0.0,
+            "is_spike": False,
+            "error": f"permutation_importance failed: {str(e)}"
+        }
     
     # Calculate spike score: ratio of top feature to mean of others
     sorted_idx = np.argsort(importances)[::-1]
@@ -117,11 +146,18 @@ def leakage_score(X, y, model, feat_names=None, n_repeats=5):
     # Prefer model-derived importance over correlation alone, because a true leakage
     # feature will dominate the learned model while legitimate signal features may
     # still correlate strongly with the target.
-    if hasattr(model, "feature_importances_"):
+    if model is not None and hasattr(model, "feature_importances_"):
         importances = np.asarray(model.feature_importances_, dtype=float)
+    elif model is not None and hasattr(model, 'predict'):
+        try:
+            perm = permutation_importance(model, X_data, y, n_repeats=n_repeats, random_state=42)
+            importances = np.asarray(perm.importances_mean, dtype=float)
+        except Exception:
+            # If permutation importance fails, use correlation-based scores only
+            importances = np.zeros(len(feat_names) if feat_names else X.shape[1])
     else:
-        perm = permutation_importance(model, X_data, y, n_repeats=n_repeats, random_state=42)
-        importances = np.asarray(perm.importances_mean, dtype=float)
+        # No model available, use correlation-based scores only
+        importances = np.zeros(len(feat_names) if feat_names else X.shape[1])
 
     max_imp = float(np.max(importances)) if importances.size > 0 else 0.0
     if max_imp <= 0:

@@ -150,13 +150,6 @@ def brier_score(y_true, y_prob):
     if n == 0 or y_prob is None or len(y_prob) == 0:
         return None
     
-    # Ensure y_prob contains valid float probabilities (not class labels)
-    # Check if values look like class labels (only 0 and 1) instead of probabilities
-    unique_probs = set(y_prob)
-    if len(unique_probs) <= 2 and all(p in [0.0, 1.0, 0, 1] for p in unique_probs):
-        # y_prob appears to be class labels, not probabilities
-        return None
-    
     # Clamp probabilities to [0, 1] to avoid numerical issues
     y_prob_clamped = [max(0.0, min(1.0, float(p))) for p in y_prob]
     

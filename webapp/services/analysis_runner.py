@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import logging
 import pandas as pd
 import numpy as np
 import threading
@@ -108,13 +109,16 @@ class AnalysisRunner:
     Service layer to orchestrate ML Failure Engine modules.
     Runs in a separate thread to avoid blocking the web server.
     """
-    def __init__(self):
+    def __init__(self, report_folder=None):
         self.status = "idle"
         self.progress = 0
         self.logs = []
         self.results = {}
         self.error = None
         self.report_path = None
+        self.report_folder = report_folder or os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'reports'
+        )
         self._start_time = None
 
     def log(self, message):
@@ -157,6 +161,12 @@ class AnalysisRunner:
         self.status = "saving_report"
 
         try:
+            lifecycle_logger = logging.getLogger('feynml.report_lifecycle')
+            lifecycle_logger.info(
+                'REPORT_GENERATION_STARTED cwd=%s frozen=%s localappdata=%s '
+                'configured_reports_dir=%s', os.getcwd(), getattr(sys, 'frozen', False),
+                os.environ.get('LOCALAPPDATA'), self.report_folder
+            )
             if df is not None:
                 try:
                     self._generate_charts(df, self.results)
@@ -168,9 +178,16 @@ class AnalysisRunner:
 
             if not self.report_path:
                 report_filename = f"report_{int(time.time())}.json"
-                reports_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'reports')
-                os.makedirs(reports_dir, exist_ok=True)
-                self.report_path = os.path.join(reports_dir, report_filename)
+                os.makedirs(self.report_folder, exist_ok=True)
+                self.report_path = os.path.join(self.report_folder, report_filename)
+
+            absolute_report_path = os.path.abspath(self.report_path)
+            lifecycle_logger.info(
+                'REPORT_GENERATION id=%s filename=%s output_dir=%s path=%s exists_before_write=%s',
+                os.path.splitext(os.path.basename(self.report_path))[0],
+                os.path.basename(self.report_path), self.report_folder,
+                absolute_report_path, os.path.exists(absolute_report_path)
+            )
 
             with open(self.report_path, 'w') as f:
                 results = convert_numpy(self.results)
@@ -184,6 +201,12 @@ class AnalysisRunner:
                 json.dump(report_data, f, indent=4)
 
             self.log(f"REPORT_SAVED: Results saved to {os.path.basename(self.report_path)}")
+            lifecycle_logger.info(
+                'ANALYSIS_COMPLETED id=%s filename=%s path=%s exists=%s',
+                os.path.splitext(os.path.basename(self.report_path))[0],
+                os.path.basename(self.report_path), absolute_report_path,
+                os.path.exists(absolute_report_path)
+            )
             self.progress = 100
             self.status = "completed"
             self.log(completion_log)
@@ -581,7 +604,34 @@ class AnalysisRunner:
             if self.model is not None and not pred_col:
                 self.log("USING_UPLOADED_MODEL: Attempting predictions with uploaded model...")
                 try:
-                    if feature_mapping:
+                    # Check if this is the FeynML Failure Detector by checking model type
+                    from webapp.services.model_loader import FEYNML_MODEL_FEATURES
+                    model_name = type(self.model).__name__
+                    
+                    # For FeynML Failure Detector (RandomForestClassifier), use exact 16 features
+                    if 'RandomForest' in model_name or hasattr(self.model, 'feature_importances_'):
+                        # Try to use authoritative feature list if all features exist in dataset
+                        if all(feat in df.columns for feat in FEYNML_MODEL_FEATURES):
+                            X_for_model = df[FEYNML_MODEL_FEATURES].copy()
+                            self.log(f"MODEL_FEATURE_MAPPING: 16/16 required features mapped to model inputs.")
+                            self.log(f"Feature order: {', '.join(FEYNML_MODEL_FEATURES)}")
+                        elif feature_mapping:
+                            # Fall back to provided mapping
+                            missing_cols = [dc for dc in feature_mapping.values() if dc not in df.columns]
+                            if missing_cols:
+                                raise ValueError(f"Mapped dataset columns not found in dataset: {missing_cols}")
+                            X_for_model = df[list(feature_mapping.values())].copy()
+                            X_for_model.columns = list(feature_mapping.keys())
+                            self.log(f"FEATURE_MAPPING_APPLIED: {len(feature_mapping)} feature(s) mapped to model inputs.")
+                        else:
+                            # No mapping available, use all numeric columns except target
+                            numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+                            if target_col in numeric_cols:
+                                numeric_cols.remove(target_col)
+                            X_for_model = df[numeric_cols].copy()
+                            self.log(f"FEATURE_MAPPING_AUTO: {len(numeric_cols)} numeric feature(s) used (no explicit mapping).")
+                    elif feature_mapping:
+                        # For other models with explicit mapping
                         missing_cols = [dc for dc in feature_mapping.values() if dc not in df.columns]
                         if missing_cols:
                             raise ValueError(f"Mapped dataset columns not found in dataset: {missing_cols}")
@@ -589,8 +639,10 @@ class AnalysisRunner:
                         X_for_model.columns = list(feature_mapping.keys())
                         self.log(f"FEATURE_MAPPING_APPLIED: {len(feature_mapping)} feature(s) mapped to model inputs.")
                     else:
+                        # No mapping, drop target column
                         X_for_model = df.drop(columns=[target_col])
                         self.log("FEATURE_MAPPING_SKIPPED: No explicit mapping provided — using dataset column order as-is.")
+                    
                     y_proba_model = self.model.predict_proba(X_for_model)
                     if y_proba_model.shape[1] == 2:
                         y_proba = y_proba_model
@@ -607,7 +659,9 @@ class AnalysisRunner:
                     self.log(f"MODEL_PREDICTION_FAILED: {str(model_pred_err)}. Falling back to next available option.")
 
             if uploaded_model_used:
-                pass
+                # Generate predictions from probabilities
+                y_preds = np.argmax(y_proba, axis=1)
+                self.log(f"MODEL_PREDICTIONS_GENERATED: {len(y_preds)} predictions from uploaded model.")
             elif pred_col:
                 self.log(f"Using provided prediction column: {pred_col}")
                 y_preds_raw = df[pred_col].values
@@ -624,8 +678,12 @@ class AnalysisRunner:
                     y_proba = np.zeros((len(y_true), 2))
                     y_proba[:, 1] = y_preds_norm
                     y_proba[:, 0] = 1 - y_preds_norm
+                    # Generate predictions from probabilities
+                    y_preds = (y_preds_norm > 0.5).astype(int)
                 else:
                     y_proba = y_preds_raw
+                    # Generate predictions from probabilities
+                    y_preds = np.argmax(y_proba, axis=1)
             elif auto_predict:
                 self.log(f"AUTO_GENERATE: Training baseline model to generate predictions for '{target_col}'...")
                 self.status = "running (Auto-Model)"
@@ -645,6 +703,7 @@ class AnalysisRunner:
                     raw_preds = cross_val_predict(model, X_auto, y_raw, cv=5)
                     # Normalize to [0, 1] for probability-like scores
                     y_preds_norm = (raw_preds - raw_preds.min()) / (raw_preds.max() - raw_preds.min() + 1e-9)
+                    y_preds = raw_preds
                 else:
                     model_type = "RandomForestClassifier"
                     model = RandomForestClassifier(n_estimators=100, random_state=42)
@@ -659,6 +718,8 @@ class AnalysisRunner:
                         y_proba = np.zeros((len(y_true), 2))
                         y_proba[:, 1] = y_preds_norm
                         y_proba[:, 0] = 1 - y_preds_norm
+                    # Generate predictions from probabilities
+                    y_preds = np.argmax(y_proba, axis=1)
 
                 if is_regression or (not 'y_proba' in locals()):
                     y_proba = np.zeros((len(y_true), 2))
@@ -679,6 +740,8 @@ class AnalysisRunner:
                 mock_preds[noise] = 1 - mock_preds[noise]
                 y_proba[:, 1] = np.clip(mock_preds * 0.9 + np.random.normal(0, 0.1, len(y_true)), 0.01, 0.99)
                 y_proba[:, 0] = 1 - y_proba[:, 1]
+                # Generate predictions from probabilities
+                y_preds = np.argmax(y_proba, axis=1)
 
             # Use original y_raw for engines that support regression (Leakage, Missing Data)
             # but use y_true (binarized) for classification-only engines.
@@ -1117,7 +1180,7 @@ class AnalysisRunner:
             
             # Model comparison requires multiple model evaluation reports
             # Check if model_reports parameter is provided
-            model_reports = kwargs.get('model_reports', None)
+            model_reports = None
             
             if self._check_watchdog(df):
                 return

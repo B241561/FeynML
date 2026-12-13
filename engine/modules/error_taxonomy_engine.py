@@ -333,6 +333,10 @@ class ErrorTaxonomyEngine(BaseModule):
             
             feature_values = X[:, i]
             
+            # Skip non-numeric features (np.isnan only works on numeric types)
+            if not np.issubdtype(np.array(feature_values).dtype, np.number):
+                continue
+            
             # Skip if too many unique values or all same
             unique_vals = np.unique(feature_values[~np.isnan(feature_values)])
             if len(unique_vals) > 10 or len(unique_vals) < 2:
