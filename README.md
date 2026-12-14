@@ -111,7 +111,6 @@ flowchart LR
 
 `*` The runner and verifier exist only in the desktop edition; the web server never imports them (tested).
 
-<img width="1024" height="572" alt="FeynML architecture" src="https://github.com/user-attachments/assets/7cd54f08-b036-4fb1-8549-db6f853ab1d2" />
 
 ---
 
