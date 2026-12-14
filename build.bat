@@ -46,12 +46,24 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM Verify the onedir executable was created
+if not exist "dist\FeynML\FeynML.exe" (
+    echo ERROR: Expected executable not found: dist\FeynML\FeynML.exe
+    exit /b 1
+)
+
 REM Create portable directory structure
 echo Creating portable directory...
-if not exist "dist\FeynML_Portable" mkdir "dist\FeynML_Portable"
-
-REM Move executable
-move /Y "dist\FeynML.exe" "dist\FeynML_Portable\" >nul
+if exist "dist\FeynML_Portable" rmdir /s /q "dist\FeynML_Portable"
+if exist "dist\FeynML_Portable" (
+    echo ERROR: Could not remove old dist\FeynML_Portable directory
+    exit /b 1
+)
+ren "dist\FeynML" "FeynML_Portable"
+if errorlevel 1 (
+    echo ERROR: Could not rename dist\FeynML to dist\FeynML_Portable
+    exit /b 1
+)
 
 REM Create README
 echo Creating README...
@@ -76,9 +88,11 @@ echo For more information, see the main README.md
 
 REM Create ZIP
 echo Creating ZIP archive...
-cd dist
-powershell -Command "Compress-Archive -Path FeynML_Portable -DestinationPath FeynML_Portable.zip -Force"
-cd ..
+powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; Compress-Archive -Path 'dist\FeynML_Portable' -DestinationPath 'dist\FeynML_Portable.zip' -Force"
+if errorlevel 1 (
+    echo ERROR: Failed to create dist\FeynML_Portable.zip
+    exit /b 1
+)
 
 REM Optional Windows installer: build.bat installer  (needs Inno Setup 6)
 if /I "%~1"=="installer" call installer\build_installer.bat || exit /b 1

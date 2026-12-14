@@ -100,9 +100,6 @@ a = Analysis(
         'webapp.routes.phase4_routes',
         'webapp.routes.chatbot_routes',
         'webapp.routes.monitoring_routes',
-        'webapp.routes.auth_routes',
-        'webapp.routes.main_routes',
-        'webapp.routes.admin_routes',
         'engine.modules.drift_engine',
         'engine.modules.calibration_engine',
         'engine.modules.fairness_engine',
@@ -234,10 +231,8 @@ pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='FeynML',
     debug=False,
     bootloader_ignore_signals=False,
@@ -252,4 +247,14 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=False,
+    name='FeynML',
 )
