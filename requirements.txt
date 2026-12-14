@@ -59,3 +59,4 @@ python-dotenv
 shap
 statsmodels==0.15.0
 networkx==3.6.1
+cleanlab==2.9.0
