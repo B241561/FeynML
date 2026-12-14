@@ -64,12 +64,15 @@ def test_r5_and_r6_templates(tmp_path, monkeypatch):
 
 def test_hostile_values_are_escaped(tmp_path, monkeypatch):
     evil = 'x"""\nimport os; os._exit(9)\n#'
-    finding = {"rule_id": "R3", "source": "rule", "file": 'a"""b.py', "line": 1, "title": evil,
+    # Windows forbids the double quote in file names, so a hostile file name can only be
+    # tested elsewhere. The hostile text in title/meta (the target) is tested on every platform.
+    name = "a_b.py" if sys.platform == "win32" else 'a"""b.py'
+    finding = {"rule_id": "R3", "source": "rule", "file": name, "line": 1, "title": evil,
                "meta": {"target": evil}}
     source = generate_test(finding)
     compile(source, "x.py", "exec")
     assert "\nimport os; os._exit(9)" not in source
-    (tmp_path / 'a"""b.py').write_text(f"FEATURES = [{evil!r}]\n")
+    (tmp_path / name).write_text(f"FEATURES = [{evil!r}]\n")
     with pytest.raises(AssertionError):
         run_generated(source, str(tmp_path), monkeypatch)
 

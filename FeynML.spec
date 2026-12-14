@@ -202,6 +202,8 @@ a = Analysis(
         'joblib',
         'shap',
         'shap._explanation',
+        'cleanlab',
+        'cleanlab.filter',
         'pywebview',
         'webview',
     ],
